@@ -1,57 +1,163 @@
 # cymAGIc
 
-A dish of water, a speaker under it, a camera over it, and a computer that learns the water.
+**A dish of water that computes, and a machine that teaches itself its physics.**
 
-The goal is self-unsupervised physics RSI analysing cymatics mathematically. The dish's own
-physics is the teacher. There are no labels, no recordings to train on and no pretrained
-vision models. Everything here learns from the live water, while it runs.
-
-**Status: experimental, and not perfect.** It runs on one rig. Some parts work well; some
-are half-built; a few were tried and left in for the record. Expect rough edges.
+Sound in. Geometry out. The water does the math. The computer learns the water. Nobody labels
+anything.
 
 ![The dish rebuilt from logged barcodes](barcode_reconstruction.gif)
 
+---
+
+## The idea: self-unsupervised physics RSI
+
+Today's AI learns from mountains of human-made data, on chips that simulate the world one number
+at a time. cymAGIc goes the other way. Physics is the computer, physics is the teacher, and the
+system improves itself against physical reality instead of against a dataset.
+
+- **Self.** It runs its own experiments. It chooses a frequency and an amplitude, drives the dish,
+  and looks at what the water did.
+- **Unsupervised.** No labels, no recordings, no human telling it what's right. It never asks
+  anyone to mark a picture.
+- **Physics.** The known laws of Faraday waves are the teacher, and the water is the judge. The
+  laws are Benjamin–Ursell (each mode is a pumped swing at half the drive), Kumar–Tuckerman
+  (where patterns start, and at what wavelength), dispersion, and the dish's Bessel modes.
+- **RSI (recursive self-improvement).** Every answer from the water makes its model of the water
+  better, and that better model chooses the next experiment. What improves is the thing that runs
+  the next cycle.
+
+The loop:
+
+```
+        ┌──────────── propose a drive (frequency, amplitude, tones) ◀──────────┐
+        ▼                                                                      │
+   speaker ──▶ water ──▶ standing wave ──▶ camera ──▶ read it as physics       │
+                                                      (topology, modes,        │
+                                                       symmetry, its equation) │
+                                                              │                │
+                                                              ▼                │
+                                           compare with the laws and with what │
+                                           the dish did before; update the map ┘
+```
+
+> When the system writes the code that drives its own next state, that's cymAGIc.
+
+## Why this is a different paradigm for AI and computing
+
+**The medium computes.** A liquid driven by sound solves wave interference in real time. Every
+point of the surface interacts with every other point at once, continuously, for the price of a
+speaker. Waves meet, cancel and reinforce, so the physics does the operation. Silicon has to
+simulate that, step by step. Here the computer's job shrinks to choosing the question and reading
+the answer.
+
+**The hard part is the learner, not the medium.** Any physical medium can compute (water, light,
+sound, materials), but only inside a narrow, drifting operating regime. For a Faraday dish that
+regime sits between faint rings and splashing chaos, and it moves with frequency, depth,
+temperature and the transducer. A physical computer needs a learner that finds that edge from
+what the medium itself shows and holds it there. That is what cymAGIc does first.
+
+**Grounded learning can't fool itself.** A model graded by another model, or by its own past
+data, can drift into a world that isn't there. Here imagination may propose, but physics verifies.
+Memory is only a prior, and the dish always has the final say. Every reading must also beat chance
+(scrambled twins of the same picture, random placements) before it counts.
+
+**Learning that lives in the world.** There is no dataset, no training run and no frozen weights.
+It learns while it runs, in bounded memory, on a medium that drifts under it, so it learns to
+re-establish rather than to memorise. Yesterday's recording is of a dish that no longer exists.
+
+**Small and readable.** It runs on a laptop with no GPU and no giant pretrained model; the
+equations are the prior. Its answers are physics you can read: which Bessel modes, which symmetry,
+which wavelength, and a codex of confirmed (frequency, amplitude, topology) triplets, not opaque
+weights.
+
+**Toward a grown language.** The longer direction is cymatics as a language that is grown, not
+designed. Agents coordinate through the water by self-play. The dish's real noise, costs and
+confusions are the pressures that shape the symbols, and the dish declares its own inventory of
+forms.
+
+## What it does today
+
+This is an experimental system on one real rig. Some of it works well, some is half-built, and
+it's honest about which is which.
+
+- **Finds and holds the computing regime.** For each frequency, the amplitude learner finds where
+  the water forms a defined, *still* standing wave. It reads the pattern's topology (persistent
+  homology) and measures motion as a share of the pattern's own contrast. It keeps a map of the
+  dish per frequency that every answer refines, with physical monotone rules: definition only
+  rises with drive, and stillness, once formed, only falls. It judges each place by its worst
+  recent outcome. It has found and held patterns from 45 to 90 Hz on the real dish.
+- **Reads the water's equation from the camera, live.** `live_fit.py` finds the level points of
+  the surface and reads the reflected streaks as flow lines. It then solves the Bessel/Helmholtz
+  shapes and the symmetry, and redraws the result through the measured LED lamp. On real 30 and
+  45 Hz patterns it places roughly half the level points, against a chance of a fifth or less.
+- **Plays music into the water.** The internal synth drives the dish. The tuner sets each note's
+  amplitude by frequency, so the music changes the pattern without destroying it.
+- **Knows Faraday waves from edge ripples.** `faraday.py` separates the subharmonic Faraday
+  pattern from the meniscus rings using dispersion and the silent dish.
+- **Simulates the dish.** `cymatic_sim.py` renders Faraday physics through the rig's own measured
+  lighting.
+
+**The frontier (not done yet):**
+- Reading the richest, fully formed patterns. These are dense caustics, not gentle slopes.
+- The analysis growing its own structure (more modes, better optics) under the same "beat chance"
+  test. This is the deepest recursive part.
+- Feeding the read equation back into steering.
+- The self-play language.
+
+## Principles the code holds itself to
+
+- **The cymatics is the teacher.** Never human labels, and never marks picked by eye.
+- **No surrogate as judge, no replay buffer, no recordings.** The dish drifts, so learning stays
+  live and on the water.
+- **Learned, not hard-coded.** Behaviour should come from what the learner learns, not from
+  fences and reflexes. A rule is a guess that fits one dish and fights the next.
+- **The dish sets the cadence.** No fixed settle times. The water says when it has answered.
+- **Laws, not numbers.** The same equations apply at every frequency; nothing is tuned to one.
+- **Maximum detail and minimum motion.** Both together; neither may outrank the other.
+
 ## The rig
 
-- A transducer (speaker) under a round dish of water (about 70 mm across), driven through an
+- A transducer (speaker) under a round dish of water about 70 mm across, driven through an
   amplifier from the computer's audio out.
 - A camera straight above the dish (a Cam Link 4K capture card), lit by an LED ring lamp.
 - macOS. The Python side runs on Python 3.11.
 
-## What's here
+## What's in the repo
 
-**The finder** — [`build/cymatic_resonance_finder_hypergraph.py`](build/cymatic_resonance_finder_hypergraph.py)
+**The finder:** [`build/cymatic_resonance_finder_hypergraph.py`](build/cymatic_resonance_finder_hypergraph.py)
+is the main program. It drives the dish, watches the pattern, learns the amplitude map, draws
+the topology as a hypergraph, plays music into the water, and shows the vision's live read.
 
-The main program. It drives the dish at a frequency, watches the pattern through the camera,
-and tunes the amplitude per frequency to find a still, formed standing wave and hold it.
-The pattern is read as topology (persistent homology with GUDHI) and drawn as a hypergraph.
-The amplitude learner keeps a map of the dish per frequency and judges each place by its
-worst recent outcome. It can also play music into the water through its own synth.
-
-**Reading the water** (watch-only analysers the finder runs alongside)
+**Reading the water** (watch-only analysers the finder runs alongside):
 
 | File | What it does |
 |---|---|
-| `faraday.py` | Faraday-wave physics: how much of the wave energy is the Faraday pattern versus edge-wave rings, from dispersion and the silent dish |
-| `live_fit.py` | Reads the water's equation from each camera frame: level points ("daisies"), streaks as flow lines, Bessel/Helmholtz shapes, symmetry, redrawn through the measured LED ring |
-| `cymatic_sim.py` | A Faraday-wave simulation of the dish lit by the measured LED ring |
-| `surface.py` | Surface schlieren: the floor's printed lines against the silent dish give a height map |
-| `modes.py`, `synthesis.py` | Bessel-mode and symmetry analysis of a pattern |
-| `kinds.py` | A census of the pattern kinds the dish makes |
+| `live_fit.py` | The water's equation from each frame: level points, flow lines, Bessel/Helmholtz shapes, symmetry, redrawn through the measured lamp |
+| `faraday.py` | Faraday pattern versus edge-wave rings, from dispersion and the silent dish |
+| `cymatic_sim.py` | Faraday-wave simulation of the dish under its measured LED ring |
+| `surface.py` | Surface schlieren: a height map from the floor's printed lines |
+| `modes.py`, `synthesis.py` | Bessel-mode and symmetry analysis, checked against scrambled twins |
+| `kinds.py` | A census of the kinds of pattern the dish makes |
 | `witness.py`, `wave_pnn.py`, `coupled.py` | Amplitude-equation models whose constants are learned live |
-| `equation_finder.py`, `law_finder.py`, `symbolic_cymatics.py` | Symbolic regression experiments |
+| `equation_finder.py`, `law_finder.py`, `symbolic_cymatics.py` | Symbolic-regression experiments |
 
-**Plumbing**
+**The learner and the sound:** `nudge_controller.py` (the dish map and the amplitude learner),
+`second_tone.py`, `threshold_sweep.py`, `organisation.py`, `slime_mold.py`.
 
-- `live.py`: live reload. Saving an analyser updates a running finder in about a second, with its state kept.
-- `rig_control.py`, `rig.py`: a localhost-only remote control for a running finder (state, find, stop, snapshot). The token is written to `~/.cymagic/control.json`, readable only by you.
-- `nudge_controller.py`, `second_tone.py`, `threshold_sweep.py`, `organisation.py` and others: learner and tone pieces the finder imports.
-- `harness/`: offline tests and headless runs of the real loop. Some read rig snapshots from `runs/`, which isn't included.
+**Bits and words through the dish (early experiments):** `bit_tuner.py`, `dish_word.py`,
+`dish_time.py`, `opmap_alphabet.py`.
 
-**Older pieces**
+**Plumbing:**
+- `live.py`: live reload. Saving an analyser updates the running finder in about a second, with
+  its state kept.
+- `rig_control.py`, `rig.py`: a localhost-only remote control (state, find, stop, snapshot). Its
+  token is in `~/.cymagic/control.json`, readable only by you.
+- `harness/`: offline tests and headless runs of the real loop. Some read rig snapshots from
+  `runs/`, which isn't included.
 
-- `Sources/`, `Package.swift`, `DESIGN.md`: the first version, a Swift macOS app that turns the dish's pattern into MIDI.
-- `*.html`: small browser toys (the Cymatic Lock Toy, glide-to-tone, a standing-tone page) and a project page.
+**Earlier pieces:** `Sources/`, `Package.swift` and `DESIGN.md` are the first version, a Swift
+macOS app that turns the dish's pattern into MIDI. The `*.html` files are browser toys (the
+Cymatic Lock Toy, glide-to-tone, standing tone) and the project page.
 
 ## Running it
 
@@ -60,9 +166,9 @@ pip install -r requirements.txt
 python3.11 build/cymatic_resonance_finder_hypergraph.py --freq 30
 ```
 
-`--help` lists every option. The finder writes its preferences, logs and maps to
-`~/Downloads`. macOS asks for camera access on first run.
+`--help` lists every option. The finder keeps its preferences, logs and maps in `~/Downloads`.
+macOS asks for camera access on first run.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). cymAGIc is a [GalaxyFrog](https://galaxyfrog.org) research project.
