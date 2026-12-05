@@ -1,0 +1,501 @@
+<title>Average Cycle</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@600;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one column read top to bottom, six steps in the order the code runs them;
+   every step is a plot of the same sound, so the eye follows one thing changing shape. */
+:root{
+  --bg:#EEF2F3; --surface:#FFFFFF; --ink:#0F2230; --muted:#5A6B77; --line:#D3DDE2;
+  --accent:#1F6F8B; --accent-soft:rgba(31,111,139,.14); --peak:#C0642F; --plot-bg:#F6F9FA;
+  --faint:rgba(15,34,48,.10);
+  --a1:#1F6F8B; --a2:#C0642F; --a3:#6B8E23; --a4:#8E4FA8; --a5:#B8860B;
+  --display:"Syne","Avenir Next","Segoe UI",sans-serif;
+  --body:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0B161D; --surface:#12222C; --ink:#E4EEF2; --muted:#8FA3AF; --line:#23394A;
+    --accent:#5DB7D6; --accent-soft:rgba(93,183,214,.16); --peak:#E8935E; --plot-bg:#0E1C25;
+    --faint:rgba(228,238,242,.10);
+    --a1:#5DB7D6; --a2:#E8935E; --a3:#9CC65A; --a4:#C79BE0; --a5:#E3C060; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0B161D; --surface:#12222C; --ink:#E4EEF2; --muted:#8FA3AF; --line:#23394A;
+  --accent:#5DB7D6; --accent-soft:rgba(93,183,214,.16); --peak:#E8935E; --plot-bg:#0E1C25;
+  --faint:rgba(228,238,242,.10);
+  --a1:#5DB7D6; --a2:#E8935E; --a3:#9CC65A; --a4:#C79BE0; --a5:#E3C060; color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--body);padding-inline:16px;padding-block:32px 72px}
+.wrap{max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+.eyebrow{font:500 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+h1{font:800 clamp(34px,7vw,54px)/1 var(--display);margin:6px 0 10px;text-wrap:balance}
+.lede{color:var(--muted);margin:0;max-width:62ch}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.drop{border:1.5px dashed var(--line);border-radius:10px;padding:18px 16px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;cursor:pointer;position:relative}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop strong{font:600 16px var(--body)}
+.drop span{color:var(--muted);font-size:13px}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.srcline{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font:13px var(--mono);color:var(--muted)}
+.srcline b{color:var(--ink);font-weight:500;overflow-wrap:anywhere}
+.link{background:none;border:0;padding:0;font:inherit;color:var(--accent);text-decoration:underline;cursor:pointer}
+.step{display:grid;grid-template-columns:44px 1fr;gap:4px 14px;align-items:start}
+.num{font:800 28px/1 var(--display);color:var(--accent);padding-top:2px}
+.step h2{font:600 19px/1.25 var(--display);margin:0;text-wrap:balance}
+.step p{margin:2px 0 0;color:var(--muted);max-width:64ch}
+.step .body{grid-column:1/-1;display:flex;flex-direction:column;gap:10px;min-width:0}
+canvas{display:block;width:100%;background:var(--plot-bg);border-radius:6px}
+.c-wave{height:130px}.c-cyc{height:200px}.c-build{height:240px}.c-loop{height:110px}.c-harm{height:120px}
+.atoms{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.atom{display:flex;flex-direction:column;gap:4px;min-width:0}
+.atom canvas{height:90px}
+.atom small{font:12px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.stats{display:flex;flex-wrap:wrap;gap:6px 18px;font:13px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.stats b{color:var(--ink);font-weight:500}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button.btn{font:600 14px var(--body);border-radius:8px;padding:9px 16px;border:1.5px solid var(--accent);background:transparent;color:var(--accent);cursor:pointer}
+button.btn.primary{background:var(--accent);color:var(--surface)}
+button.btn[aria-pressed="true"]{background:var(--accent);color:var(--surface)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,.drop:focus-within{outline:2px solid var(--peak);outline-offset:2px}
+.meter{flex:1 1 160px;height:8px;background:var(--line);border-radius:4px;overflow:hidden;min-width:120px}
+.meter i{display:block;height:100%;background:var(--peak);width:0}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;font:12px var(--mono);color:var(--muted)}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:14px;height:3px;border-radius:2px;display:inline-block}
+#status{font:13px var(--mono);color:var(--muted);min-height:1.4em}
+footer{color:var(--muted);font-size:12.5px;max-width:64ch}
+</style>
+
+<div class="wrap">
+<header>
+  <div class="eyebrow">cymAGIc · Sound… → cycle</div>
+  <h1>Average Cycle</h1>
+  <p class="lede">How the finder's cycle mode turns a whole sound into one steady tone. The sound is cut into tiny atoms, every atom is tuned to the same pitch and lined up with the others, and they are added together. What repeats survives. What doesn't averages away. The result is one cycle of the sound's own waveform, looped as a flat tone the dish can hold.</p>
+</header>
+
+<div class="panel">
+  <label class="drop" id="drop">
+    <input type="file" id="file" accept="audio/*">
+    <strong>Drop a sound here or tap to choose</strong>
+    <span>Pitched sounds work best: a voice, an instrument, a hum</span>
+  </label>
+  <div class="srcline"><b id="srcname">Example: sung vowel</b><button class="link" id="exampleBtn" type="button">Use the example</button></div>
+  <div id="status">Analysing…</div>
+</div>
+
+<section class="panel step">
+  <div class="num">1</div>
+  <div><h2>The sound</h2><p>The waveform, with its pitch traced over it in orange. Every tick along the bottom is one atom: a moment where the sound has a clear pitch.</p></div>
+  <div class="body">
+    <canvas id="cWave" class="c-wave" aria-label="Waveform with pitch track and atom positions"></canvas>
+    <div class="stats" id="s1"></div>
+  </div>
+</section>
+
+<section class="panel step">
+  <div class="num">2</div>
+  <div><h2>Cut into atoms</h2><p>Five of the atoms, each exactly four of its own periods long. They differ in length because the pitch moves: a higher note makes a shorter atom. All five share one time scale.</p></div>
+  <div class="body"><div class="atoms" id="atoms"></div></div>
+</section>
+
+<section class="panel step">
+  <div class="num">3</div>
+  <div><h2>Tuned to one period</h2><p>Each atom is stretched or squeezed so its period matches the sound's main pitch, and its four periods are averaged into one cycle. Now they have the same length, but each starts at a different point in its cycle.</p></div>
+  <div class="body">
+    <canvas id="cRaw" class="c-cyc" aria-label="Atom cycles before alignment"></canvas>
+    <div class="key" id="key3"></div>
+  </div>
+</section>
+
+<section class="panel step">
+  <div class="num">4</div>
+  <div><h2>Slid into step</h2><p>Each cycle slides in time until it lines up with the rest. Now the same shape shows up in every atom, and that shared shape is the sound's pitched core.</p></div>
+  <div class="body">
+    <canvas id="cAligned" class="c-cyc" aria-label="Atom cycles after alignment"></canvas>
+  </div>
+</section>
+
+<section class="panel step">
+  <div class="num">5</div>
+  <div><h2>Added together</h2><p>The atoms add up one after another, in the order they occur in the sound. The parts in step reinforce each other. Breath and noise land at random phases and cancel. Coherence measures how much of the atoms survived the sum: 1 means every atom had the same shape.</p></div>
+  <div class="body">
+    <canvas id="cBuild" class="c-build" aria-label="The average cycle building up"></canvas>
+    <div class="row">
+      <button class="btn primary" id="buildBtn" type="button">Build it</button>
+      <div class="stats"><span>atoms <b id="bN">–</b></span><span>coherence <b id="bC">–</b></span></div>
+      <div class="meter" aria-hidden="true"><i id="bM"></i></div>
+    </div>
+  </div>
+</section>
+
+<section class="panel step">
+  <div class="num">6</div>
+  <div><h2>Looped into a flat tone</h2><p>The finished cycle repeats forever at one pitch, at constant loudness, with the sound's harmonics and their phases kept. The finder plays this as the speaker's waveform and finds the amplitude where the dish forms its pattern.</p></div>
+  <div class="body">
+    <canvas id="cLoop" class="c-loop" aria-label="The cycle looped as a tone"></canvas>
+    <canvas id="cHarm" class="c-harm" aria-label="Harmonic strengths of the cycle"></canvas>
+    <div class="stats" id="s6"></div>
+    <div class="row">
+      <button class="btn" id="playSrc" type="button" aria-pressed="false" disabled>Play the sound</button>
+      <button class="btn" id="playCyc" type="button" aria-pressed="false" disabled>Play the cycle</button>
+      <button class="btn" id="playDish" type="button" aria-pressed="false" disabled>Play at dish pitch</button>
+    </div>
+  </div>
+</section>
+
+<footer>Runs entirely in your browser; nothing is uploaded. The dish pitch is the cycle folded by octaves into 45–90 Hz, the window your dish forms patterns in. Laptop speakers barely reproduce it, so use headphones or a speaker with bass. Same analysis as standing_tone.py in the finder.</footer>
+</div>
+
+<script>
+(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+/* ── analysis (mirrors standing_tone.average_cycle) ── */
+const P = 512, H = 64, K = 4, MAX_ATOMS = 600, YIN = 0.15, F0_LO = 50, F0_HI = 1500, GATE_DB = -45, SHIFTS = 1024;
+
+function fft(re, im, inv){
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++){ let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b;
+    if (i < j){ let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+  for (let len = 2; len <= n; len <<= 1){
+    const a = 2 * Math.PI / len * (inv ? 1 : -1), cr = Math.cos(a), ci = Math.sin(a), h = len >> 1;
+    for (let i = 0; i < n; i += len){ let wr = 1, wi = 0;
+      for (let j = 0; j < h; j++){ const p = i + j, q = p + h, vr = re[q] * wr - im[q] * wi, vi = re[q] * wi + im[q] * wr;
+        re[q] = re[p] - vr; im[q] = im[p] - vi; re[p] += vr; im[p] += vi; const t = wr * cr - wi * ci; wi = wr * ci + wi * cr; wr = t; } }
+  }
+  if (inv) for (let i = 0; i < n; i++){ re[i] /= n; im[i] /= n; }
+}
+
+function pitchTrack(x, sr){
+  const tmin = Math.floor(sr / F0_HI), tmax = Math.ceil(sr / F0_LO);
+  const W = 1 << Math.ceil(Math.log2(2.2 * tmax)), Wi = W - tmax - 1, N = 2 * W;
+  const hop = Math.max(W >> 2, Math.ceil((x.length - W) / 4000));
+  const nF = Math.max(1, 1 + Math.floor((x.length - W) / hop));
+  const f0 = new Float64Array(nF), conf = new Float64Array(nF), rms = new Float64Array(nF), centre = new Float64Array(nF);
+  const fr = new Float64Array(W), c = new Float64Array(W + 1), d = new Float64Array(tmax + 2), cm = new Float64Array(tmax + 2);
+  const ar = new Float64Array(N), ai = new Float64Array(N), br = new Float64Array(N), bi = new Float64Array(N);
+  for (let f = 0; f < nF; f++){
+    const o = f * hop; let e = 0;
+    for (let i = 0; i < W; i++){ const v = x[o + i] || 0; fr[i] = v; e += v * v; c[i + 1] = c[i] + v * v; }
+    rms[f] = Math.sqrt(e / W); centre[f] = o + W / 2;
+    ar.fill(0); ai.fill(0); br.fill(0); bi.fill(0);
+    for (let i = 0; i < W; i++){ br[i] = fr[i]; if (i < Wi) ar[i] = fr[i]; }
+    fft(ar, ai, false); fft(br, bi, false);
+    for (let k = 0; k < N; k++){ const r = ar[k] * br[k] + ai[k] * bi[k], i = ar[k] * bi[k] - ai[k] * br[k]; ar[k] = r; ai[k] = i; }
+    fft(ar, ai, true);
+    const e0 = c[Wi];
+    for (let t = 0; t <= tmax + 1; t++) d[t] = Math.max(0, e0 + (c[t + Wi] - c[t]) - 2 * ar[t]);
+    cm[0] = 1; let s = 0;
+    for (let t = 1; t <= tmax + 1; t++){ s += d[t]; cm[t] = s > 0 ? d[t] * t / s : 1; }
+    let t = -1;
+    for (let k = tmin; k < tmax; k++) if (cm[k] < YIN){ t = k; break; }
+    if (t >= 0){ while (t + 1 < tmax && cm[t + 1] < cm[t]) t++; }
+    else { t = tmin; for (let k = tmin; k < tmax; k++) if (cm[k] < cm[t]) t = k; }
+    const a = cm[t - 1], b = cm[t], cc = cm[t + 1], dd = a - 2 * b + cc;
+    f0[f] = sr / (t + (dd > 0 ? 0.5 * (a - cc) / dd : 0)); conf[f] = Math.max(0, 1 - b);
+  }
+  return {f0, conf, rms, centre, nF};
+}
+
+const COS = new Float64Array(P), SIN = new Float64Array(P);
+for (let n = 0; n < P; n++){ COS[n] = Math.cos(2 * Math.PI * n / P); SIN[n] = Math.sin(2 * Math.PI * n / P); }
+function rotate(re, im, frac){           // circular shift by `frac` of a period
+  for (let k = 1; k <= H; k++){ const a = -2 * Math.PI * k * frac, c = Math.cos(a), s = Math.sin(a), r = re[k], i = im[k];
+    re[k] = r * c - i * s; im[k] = r * s + i * c; }
+}
+
+function averageCycle(x, sr){
+  const tr = pitchTrack(x, sr);
+  let mx = 0; for (let i = 0; i < tr.nF; i++) if (tr.rms[i] > mx) mx = tr.rms[i];
+  if (mx <= 0) return null;
+  const gate = mx * Math.pow(10, GATE_DB / 20);
+  let voiced = [];
+  for (let i = 0; i < tr.nF; i++) if (tr.conf[i] > 1 - 2 * YIN && tr.rms[i] >= gate) voiced.push(i);
+  if (!voiced.length) return null;
+  // one pitch for the whole sound: the energy-weighted median
+  const ord = voiced.slice().sort((a, b) => tr.f0[a] - tr.f0[b]);
+  let tot = 0; for (const i of ord) tot += tr.rms[i] ** 2 * tr.conf[i];
+  let acc = 0, fm = tr.f0[ord[0]];
+  for (const i of ord){ acc += tr.rms[i] ** 2 * tr.conf[i]; if (acc >= tot / 2){ fm = tr.f0[i]; break; } }
+  if (voiced.length > MAX_ATOMS){ const v = []; for (let j = 0; j < MAX_ATOMS; j++) v.push(voiced[Math.round(j * (voiced.length - 1) / (MAX_ATOMS - 1))]); voiced = v; }
+  const atoms = [], cyc = new Float64Array(P);
+  for (const i of voiced){
+    const f = tr.f0[i] * Math.pow(2, Math.round(Math.log2(fm / tr.f0[i]))), T = sr / f;
+    const start = tr.centre[i] - K * T / 2;
+    if (start < 0 || start + K * T >= x.length - 1) continue;
+    cyc.fill(0);
+    for (let n = 0; n < K * P; n++){ const p = start + n * T / P, j = Math.floor(p), u = p - j; cyc[n % P] += x[j] + u * (x[j + 1] - x[j]); }
+    const re = new Float64Array(H + 1), im = new Float64Array(H + 1);
+    for (let k = 1; k <= H; k++){ let r = 0, q = 0;
+      for (let n = 0; n < P; n++){ const m = (k * n) % P; r += cyc[n] * COS[m]; q -= cyc[n] * SIN[m]; }
+      re[k] = r / K; im[k] = q / K; }
+    atoms.push({re, im, rawRe: re.slice(), rawIm: im.slice(), start, span: K * T, f0: tr.f0[i], centre: tr.centre[i]});
+  }
+  if (!atoms.length) return null;
+  // pass 1: line up the fundamentals
+  for (const a of atoms) rotate(a.re, a.im, Math.atan2(a.im[1], a.re[1]) / (2 * Math.PI));
+  const tRe = new Float64Array(H + 1), tIm = new Float64Array(H + 1);
+  for (const a of atoms) for (let k = 1; k <= H; k++){ tRe[k] += a.re[k]; tIm[k] += a.im[k]; }
+  // pass 2: full cross-correlation against that first average
+  const CS = new Float64Array(SHIFTS), SS = new Float64Array(SHIFTS);
+  for (let s = 0; s < SHIFTS; s++){ CS[s] = Math.cos(2 * Math.PI * s / SHIFTS); SS[s] = Math.sin(2 * Math.PI * s / SHIFTS); }
+  const zr = new Float64Array(H + 1), zi = new Float64Array(H + 1);
+  for (const a of atoms){
+    for (let k = 1; k <= H; k++){ zr[k] = a.re[k] * tRe[k] + a.im[k] * tIm[k]; zi[k] = a.im[k] * tRe[k] - a.re[k] * tIm[k]; }
+    let best = 0, bv = -Infinity;
+    for (let s = 0; s < SHIFTS; s++){ let v = 0;
+      for (let k = 1; k <= H; k++){ const m = (k * s) % SHIFTS; v += zr[k] * CS[m] - zi[k] * SS[m]; }
+      if (v > bv){ bv = v; best = s; } }
+    rotate(a.re, a.im, best / SHIFTS);
+  }
+  const sRe = new Float64Array(H + 1), sIm = new Float64Array(H + 1), sAbs = new Float64Array(H + 1);
+  for (const a of atoms) for (let k = 1; k <= H; k++){ sRe[k] += a.re[k]; sIm[k] += a.im[k]; sAbs[k] += Math.hypot(a.re[k], a.im[k]); }
+  return {fm, atoms, sumRe: sRe, sumIm: sIm, coherence: coherenceOf(sRe, sIm, sAbs), track: tr, voiced: voiced.length};
+}
+function coherenceOf(re, im, ab){
+  let num = 0, den = 0;
+  for (let k = 1; k <= H; k++){ num += re[k] * re[k] + im[k] * im[k]; den += ab[k] * ab[k]; }
+  return den > 0 ? num / den : 0;
+}
+// one cycle of waveform from harmonics, `n` points
+function synth(re, im, n){
+  const y = new Float64Array(n);
+  for (let k = 1; k <= H; k++){ const r = re[k], q = im[k]; if (!r && !q) continue;
+    for (let i = 0; i < n; i++){ const a = 2 * Math.PI * k * i / n; y[i] += r * Math.cos(a) - q * Math.sin(a); } }
+  return y;
+}
+const peakOf = y => { let m = 0; for (const v of y) m = Math.max(m, Math.abs(v)); return m || 1; };
+const fold = (f, lo) => { while (f >= 2 * lo) f /= 2; while (f < lo) f *= 2; return f; };
+const NOTES = ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
+function noteName(f){ const m = 69 + 12 * Math.log2(f / 440), r = Math.round(m), c = Math.round((m - r) * 100);
+  return NOTES[((r % 12) + 12) % 12] + (Math.floor(r / 12) - 1) + (c ? (c > 0 ? " +" : " −") + Math.abs(c) + "¢" : ""); }
+/* ── end analysis ── */
+
+function makeExample(){
+  // a sung "ah": the pitch glides up a fourth with vibrato, plus breath noise
+  const sr = 44100, n = sr * 3, x = new Float32Array(n);
+  let ph = 0, seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const formant = f => Math.exp(-(((f - 700) / 160) ** 2)) + 0.7 * Math.exp(-(((f - 1220) / 200) ** 2)) + 0.25 * Math.exp(-(((f - 2600) / 300) ** 2));
+  let lp = 0;
+  for (let i = 0; i < n; i++){
+    const t = i / sr, f = 196 * Math.pow(2, (5 / 12) * Math.min(1, t / 2.4)) * (1 + 0.015 * Math.sin(2 * Math.PI * 5.5 * t));
+    ph += 2 * Math.PI * f / sr;
+    let v = 0;
+    for (let h = 1; h <= 18; h++){ const fh = f * h; if (fh > 6000) break; v += Math.sin(h * ph) * (0.15 + formant(fh)) / Math.sqrt(h); }
+    lp += 0.25 * (rnd() - lp);
+    const env = Math.min(1, t / 0.08) * Math.min(1, (3 - t) / 0.25) * (0.85 + 0.15 * Math.sin(2 * Math.PI * 0.7 * t));
+    x[i] = env * (0.22 * v + 0.10 * lp);
+  }
+  return {x, sr};
+}
+
+const S = {x: null, sr: 44100, name: "", R: null, picks: [], ctx: null, src: null, playing: null, anim: 0};
+
+function fit(c){ const r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  c.width = Math.max(1, Math.round(r.width * d)); c.height = Math.max(1, Math.round(r.height * d));
+  const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); return {g, W: r.width, H: r.height}; }
+const ACOL = () => ["--a1","--a2","--a3","--a4","--a5"].map(css);
+
+function line(g, y, x0, x1, top, bot, color, width, alpha){
+  const pk = peakOf(y), mid = (top + bot) / 2, amp = (bot - top) / 2 * 0.92;
+  g.save(); g.globalAlpha = alpha ?? 1; g.strokeStyle = color; g.lineWidth = width; g.lineJoin = "round"; g.beginPath();
+  for (let i = 0; i < y.length; i++){ const X = x0 + (x1 - x0) * i / (y.length - 1), Y = mid - y[i] / pk * amp; i ? g.lineTo(X, Y) : g.moveTo(X, Y); }
+  g.stroke(); g.restore();
+}
+function axisMid(g, W, Hh){ g.strokeStyle = css("--line"); g.lineWidth = 1; g.beginPath(); g.moveTo(0, Hh / 2); g.lineTo(W, Hh / 2); g.stroke(); }
+
+function drawWave(){
+  const {g, W, H: Hh} = fit($("cWave")); g.clearRect(0, 0, W, Hh);
+  const x = S.x, R = S.R; if (!x) return;
+  const top = 8, bot = Hh - 20, mid = (top + bot) / 2, st = x.length / W;
+  let pk = 0; for (let i = 0; i < x.length; i++) pk = Math.max(pk, Math.abs(x[i]));
+  g.fillStyle = css("--muted"); g.globalAlpha = 0.55;
+  for (let p = 0; p < W; p++){ let lo = 1, hi = -1; const s = Math.floor(p * st), e = Math.min(x.length, Math.floor((p + 1) * st) + 1);
+    for (let i = s; i < e; i++){ const v = x[i] / (pk || 1); if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (hi >= lo) g.fillRect(p, mid - hi * (bot - top) / 2, 1, Math.max(1, (hi - lo) * (bot - top) / 2)); }
+  g.globalAlpha = 1;
+  if (!R) return;
+  // pitch track of the atoms, log scale over their own range
+  let fl = Infinity, fh = 0; for (const a of R.atoms){ fl = Math.min(fl, a.f0); fh = Math.max(fh, a.f0); }
+  const pad = Math.max(0.15, Math.log2(fh / fl) * 0.25), l0 = Math.log2(fl) - pad, l1 = Math.log2(fh) + pad;
+  g.fillStyle = css("--peak");
+  for (const a of R.atoms){ const X = a.centre / x.length * W, Y = bot - (Math.log2(a.f0) - l0) / (l1 - l0) * (bot - top); g.fillRect(X - 1, Y - 1, 2.5, 2.5); }
+  g.fillStyle = css("--accent");
+  for (const a of R.atoms) g.fillRect(a.centre / x.length * W, Hh - 12, 1, 6);
+  const cols = ACOL();
+  S.picks.forEach((a, j) => { g.fillStyle = cols[j]; g.fillRect(a.centre / x.length * W - 1.5, Hh - 16, 3, 14); });
+  g.fillStyle = css("--muted"); g.font = "11px " + css("--mono"); g.textAlign = "right";
+  g.fillText(Math.round(fh) + " Hz", W - 4, top + 10); g.fillText(Math.round(fl) + " Hz", W - 4, bot - 2);
+}
+
+function drawAtoms(){
+  const box = $("atoms"); box.innerHTML = ""; if (!S.R) return;
+  const cols = ACOL(), x = S.x, maxSpan = Math.max(...S.picks.map(a => a.span));
+  S.picks.forEach((a, j) => {
+    const el = document.createElement("div"); el.className = "atom";
+    const c = document.createElement("canvas"); c.setAttribute("aria-label", "Atom " + (j + 1));
+    const sm = document.createElement("small");
+    sm.textContent = Math.round(a.f0) + " Hz · " + (a.span / S.sr * 1000).toFixed(1) + " ms";
+    el.append(c, sm); box.append(el);
+    const {g, W, H: Hh} = fit(c); axisMid(g, W, Hh);
+    const n = Math.round(a.span), y = new Float64Array(n);
+    for (let i = 0; i < n; i++) y[i] = x[Math.floor(a.start) + i] || 0;
+    const w = W * a.span / maxSpan;
+    line(g, y, 4, w - 4, 6, Hh - 6, cols[j], 1.4);
+  });
+}
+
+function drawCycles(id, useRaw){
+  const {g, W, H: Hh} = fit($(id)); g.clearRect(0, 0, W, Hh); axisMid(g, W, Hh); if (!S.R) return;
+  const R = S.R, cols = ACOL(), step = Math.max(1, Math.floor(R.atoms.length / 40));
+  // shared amplitude scale so loud atoms look loud
+  const ys = [], all = [];
+  for (let i = 0; i < R.atoms.length; i += step) all.push(R.atoms[i]);
+  for (const a of all.concat(S.picks)) ys.push(synth(useRaw ? a.rawRe : a.re, useRaw ? a.rawIm : a.im, 256));
+  const pk = Math.max(...ys.map(peakOf));
+  const draw = (y, color, w, al) => { const s = y.map(v => v / pk); lineScaled(g, s, W, Hh, color, w, al); };
+  ys.slice(0, all.length).forEach(y => draw(y, css("--ink"), 1, 0.12));
+  ys.slice(all.length).forEach((y, j) => draw(y, cols[j], 2, 1));
+}
+function lineScaled(g, y, W, Hh, color, width, alpha){
+  const top = 8, bot = Hh - 8, mid = (top + bot) / 2, amp = (bot - top) / 2 * 0.95;
+  g.save(); g.globalAlpha = alpha; g.strokeStyle = color; g.lineWidth = width; g.lineJoin = "round"; g.beginPath();
+  for (let i = 0; i < y.length; i++){ const X = 6 + (W - 12) * i / (y.length - 1), Y = mid - y[i] * amp; i ? g.lineTo(X, Y) : g.moveTo(X, Y); }
+  g.stroke(); g.restore();
+}
+
+function drawBuild(n){
+  const {g, W, H: Hh} = fit($("cBuild")); g.clearRect(0, 0, W, Hh); axisMid(g, W, Hh); if (!S.R) return;
+  const R = S.R, re = new Float64Array(H + 1), im = new Float64Array(H + 1), ab = new Float64Array(H + 1);
+  for (let i = 0; i < n; i++){ const a = R.atoms[i]; for (let k = 1; k <= H; k++){ re[k] += a.re[k]; im[k] += a.im[k]; ab[k] += Math.hypot(a.re[k], a.im[k]); } }
+  // the atoms just added, faint; the running sum, bold and scaled as an average
+  const recent = [], from = Math.max(0, n - 24);
+  for (let i = from; i < n; i++) recent.push(synth(R.atoms[i].re, R.atoms[i].im, 256));
+  const avg = synth(re, im, 256).map(v => v / Math.max(1, n));
+  const pk = Math.max(peakOf(avg), ...recent.map(peakOf));
+  recent.forEach((y, j) => lineScaled(g, y.map(v => v / pk), W, Hh, css("--ink"), 1, 0.05 + 0.10 * (j + 1) / recent.length));
+  lineScaled(g, avg.map(v => v / pk), W, Hh, css("--peak"), 2.6, 1);
+  const coh = n ? coherenceOf(re, im, ab) : 0;
+  $("bN").textContent = n + " / " + R.atoms.length; $("bC").textContent = coh.toFixed(2);
+  $("bM").style.width = (coh * 100).toFixed(1) + "%";
+}
+
+function drawLoop(){
+  const {g, W, H: Hh} = fit($("cLoop")); g.clearRect(0, 0, W, Hh); axisMid(g, W, Hh); if (!S.R) return;
+  const cyc = synth(S.R.sumRe, S.R.sumIm, 128), reps = 6, y = new Float64Array(128 * reps);
+  for (let i = 0; i < y.length; i++) y[i] = cyc[i % 128];
+  line(g, y, 6, W - 6, 8, Hh - 8, css("--peak"), 1.8);
+  // the seams between repeats
+  g.strokeStyle = css("--line"); g.setLineDash([3, 4]);
+  for (let r = 1; r < reps; r++){ const X = 6 + (W - 12) * r / reps; g.beginPath(); g.moveTo(X, 6); g.lineTo(X, Hh - 6); g.stroke(); }
+  g.setLineDash([]);
+}
+
+function drawHarm(){
+  const {g, W, H: Hh} = fit($("cHarm")); g.clearRect(0, 0, W, Hh); if (!S.R) return;
+  const R = S.R, n = 24, mag = []; for (let k = 1; k <= n; k++) mag.push(Math.hypot(R.sumRe[k], R.sumIm[k]));
+  const mx = Math.max(...mag) || 1, pl = 48, pb = 18, pt = 8, bw = (W - pl - 8) / n;
+  g.fillStyle = css("--muted"); g.font = "11px " + css("--mono"); g.textAlign = "right";
+  [0, -20, -40].forEach(d => { const Y = pt + (-d / 50) * (Hh - pt - pb); g.fillText(d ? d + " dB" : "0 dB", pl - 4, Y + 4);
+    g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(pl, Y); g.lineTo(W - 8, Y); g.stroke(); });
+  g.fillStyle = css("--accent");
+  mag.forEach((m, i) => { const db = Math.max(-50, 20 * Math.log10(m / mx)), h = (1 + db / 50) * (Hh - pt - pb);
+    g.fillRect(pl + i * bw + bw * 0.18, Hh - pb - h, bw * 0.64, h); });
+  g.fillStyle = css("--muted"); g.textAlign = "center";
+  [1, 2, 4, 8, 16, 24].forEach(k => g.fillText(k, pl + (k - 0.5) * bw, Hh - 4));
+}
+
+function drawAll(nBuild){
+  drawWave(); drawAtoms(); drawCycles("cRaw", true); drawCycles("cAligned", false);
+  drawBuild(nBuild ?? (S.R ? S.R.atoms.length : 0)); drawLoop(); drawHarm();
+  const key = $("key3"); key.innerHTML = "";
+  if (S.R){ const cols = ACOL(); S.picks.forEach((a, j) => { const s = document.createElement("span");
+    s.innerHTML = '<i style="background:' + cols[j] + '"></i>atom ' + (j + 1); key.append(s); });
+    const s = document.createElement("span"); s.innerHTML = '<i style="background:' + css("--ink") + ';opacity:.3"></i>other atoms'; key.append(s); }
+}
+
+function stats(){
+  const R = S.R, x = S.x;
+  if (!R){ $("s1").innerHTML = "<span>no pitched moments found: this sound is mostly noise, so it has no cycle to average</span>"; $("s6").innerHTML = ""; return; }
+  $("s1").innerHTML = `<span>length <b>${(x.length / S.sr).toFixed(2)} s</b></span><span>atoms <b>${R.atoms.length}</b>${R.voiced > R.atoms.length ? " of " + R.voiced : ""}</span><span>main pitch <b>${R.fm.toFixed(1)} Hz</b> ${noteName(R.fm)}</span>`;
+  const dish = fold(R.fm, 45);
+  $("s6").innerHTML = `<span>cycle <b>${R.fm.toFixed(1)} Hz</b> ${noteName(R.fm)}</span><span>coherence <b>${R.coherence.toFixed(2)}</b></span><span>dish pitch <b>${dish.toFixed(1)} Hz</b></span>`;
+}
+
+/* ── audio ── */
+function ctx(){ if (!S.ctx) S.ctx = new (window.AudioContext || window.webkitAudioContext)(); return S.ctx; }
+function stopAudio(){ if (S.src){ try { S.src.stop(); } catch (e) {} S.src = null; }
+  ["playSrc","playCyc","playDish"].forEach(id => $(id).setAttribute("aria-pressed", "false")); S.playing = null; }
+async function play(which){
+  const was = S.playing; stopAudio(); if (was === which) return;
+  const c = ctx(); if (c.state === "suspended") await c.resume();
+  let buf;
+  if (which === "playSrc"){ buf = c.createBuffer(1, S.x.length, S.sr); buf.copyToChannel(S.x, 0); }
+  else {
+    const sr = c.sampleRate, L = sr * 2, f0 = which === "playCyc" ? S.R.fm : fold(S.R.fm, 45);
+    const cycles = Math.max(1, Math.round(f0 * L / sr));          // whole cycles: a seamless loop
+    const cyc = synth(S.R.sumRe, S.R.sumIm, 2048), pk = peakOf(cyc), y = new Float32Array(L);
+    for (let i = 0; i < L; i++){ const p = (i * cycles / L) % 1 * 2048, j = Math.floor(p), u = p - j;
+      y[i] = 0.8 * (cyc[j] + u * (cyc[(j + 1) % 2048] - cyc[j])) / pk; }
+    buf = c.createBuffer(1, L, sr); buf.copyToChannel(y, 0);
+  }
+  const s = c.createBufferSource(); s.buffer = buf; s.loop = which !== "playSrc"; s.connect(c.destination);
+  s.onended = () => { if (S.src === s) stopAudio(); };
+  s.start(); S.src = s; S.playing = which; $(which).setAttribute("aria-pressed", "true");
+}
+["playSrc","playCyc","playDish"].forEach(id => $(id).addEventListener("click", () => play(id)));
+
+/* ── build animation ── */
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+$("buildBtn").addEventListener("click", () => {
+  if (!S.R) return; cancelAnimationFrame(S.anim);
+  const N = S.R.atoms.length; if (reduced){ drawBuild(N); return; }
+  const t0 = performance.now(), dur = 4500;
+  const stepF = now => { const u = Math.min(1, (now - t0) / dur), n = Math.max(1, Math.round(N * u * u));
+    drawBuild(n); if (u < 1) S.anim = requestAnimationFrame(stepF); };
+  S.anim = requestAnimationFrame(stepF);
+});
+
+/* ── loading ── */
+function status(s){ $("status").textContent = s; }
+async function load(x, sr, name){
+  stopAudio(); cancelAnimationFrame(S.anim);
+  S.x = x; S.sr = sr; S.name = name; S.R = null; S.picks = [];
+  $("srcname").textContent = name + " · " + (x.length / sr).toFixed(2) + " s";
+  ["playSrc","playCyc","playDish"].forEach(id => $(id).disabled = true);
+  status("Analysing…"); await new Promise(r => setTimeout(r, 30));
+  const t = performance.now();
+  S.R = averageCycle(x, sr);
+  if (S.R){ const A = S.R.atoms; S.picks = [0.1, 0.3, 0.5, 0.7, 0.9].map(q => A[Math.min(A.length - 1, Math.floor(q * A.length))]); }
+  $("playSrc").disabled = false; $("playCyc").disabled = $("playDish").disabled = !S.R;
+  stats(); drawAll();
+  status(S.R ? `Averaged ${S.R.atoms.length} atoms in ${((performance.now() - t) / 1000).toFixed(1)} s` : "No pitched moments in this sound.");
+}
+async function loadFile(file){
+  if (!file) return; status("Reading " + file.name + "…");
+  try {
+    const b = await ctx().decodeAudioData(await file.arrayBuffer()), n = b.length, x = new Float32Array(n);
+    for (let c = 0; c < b.numberOfChannels; c++){ const d = b.getChannelData(c); for (let i = 0; i < n; i++) x[i] += d[i] / b.numberOfChannels; }
+    load(x, b.sampleRate, file.name);
+  } catch (e){ status("This browser couldn't decode that file. Try WAV, MP3 or M4A."); }
+}
+$("file").addEventListener("change", e => loadFile(e.target.files[0]));
+const drop = $("drop");
+["dragenter","dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => loadFile(e.dataTransfer.files[0]));
+$("exampleBtn").addEventListener("click", () => { const e = makeExample(); load(e.x, e.sr, "Example: sung vowel"); });
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => drawAll(), 120); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => drawAll());
+new MutationObserver(() => drawAll()).observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+
+const ex = makeExample(); load(ex.x, ex.sr, "Example: sung vowel");
+})();
+</script>

@@ -1,0 +1,1164 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Cymatic Lock Toy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout concept: a left-to-right pipeline of panels (message, key maker, lock) with a test bench underneath, like a playground board, and a step rail above it. */
+:root{
+  --bg:#E9EFF0; --surface:#F7FAFA; --sunk:#DEE7E9; --ink:#0E2328; --soft:#486167; --line:#C2D1D4;
+  --accent:#0A7686; --on-accent:#FFFFFF; --accent-soft:#D0E8EC;
+  --warm:#B0520E; --warm-soft:#F5E1CF;
+  --ok:#17724A; --ok-soft:#D3EEE0; --bad:#A63026; --bad-soft:#F5D9D4;
+  --dish-water:#0A2A31; --dish-pos:#14606D; --dish-neg:#0B3640; --dish-sand:#E6FAFF; --dish-rim:#7BABB5;
+  --font-display:'Bricolage Grotesque','Avenir Next','Segoe UI',system-ui,sans-serif;
+  --font-body:'Instrument Sans','Segoe UI',system-ui,sans-serif;
+  --font-mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0A171A; --surface:#102327; --sunk:#0B1B1F; --ink:#DBEAED; --soft:#8EA9B0; --line:#24404A;
+    --accent:#4CC8D9; --on-accent:#05262C; --accent-soft:#12383F;
+    --warm:#F2A45E; --warm-soft:#38281A;
+    --ok:#62D69B; --ok-soft:#133726; --bad:#FF8F82; --bad-soft:#40201C;
+    --dish-water:#050F12; --dish-pos:#1B6A78; --dish-neg:#0A2A31; --dish-sand:#E2F9FF; --dish-rim:#3E7A86;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0A171A; --surface:#102327; --sunk:#0B1B1F; --ink:#DBEAED; --soft:#8EA9B0; --line:#24404A;
+  --accent:#4CC8D9; --on-accent:#05262C; --accent-soft:#12383F;
+  --warm:#F2A45E; --warm-soft:#38281A;
+  --ok:#62D69B; --ok-soft:#133726; --bad:#FF8F82; --bad-soft:#40201C;
+  --dish-water:#050F12; --dish-pos:#1B6A78; --dish-neg:#0A2A31; --dish-sand:#E2F9FF; --dish-rim:#3E7A86;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.5;padding-inline:16px;padding-block:22px 48px}
+.app{max-width:1180px;margin-inline:auto}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1,h2,h3{font-family:var(--font-display);margin:0;text-wrap:balance}
+h1{font-size:clamp(1.8rem,4.2vw,2.5rem);font-weight:700;letter-spacing:-.015em;line-height:1.1}
+h2{font-size:1.1rem;font-weight:700;display:flex;align-items:center;gap:8px}
+h3{font-size:.95rem;font-weight:700;display:flex;align-items:center;gap:8px}
+p{margin:0}
+.lede{color:var(--soft);max-width:64ch;margin-top:10px}
+.lab{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--soft)}
+.plain{max-width:60ch}
+.soft{color:var(--soft)}
+code,.hex{font-family:var(--font-mono)}
+
+.bar{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:flex-end;justify-content:space-between;margin-block:22px 14px}
+.field{display:flex;flex-direction:column;gap:6px}
+.seg{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--sunk)}
+.seg button{font:inherit;font-weight:500;color:var(--soft);background:transparent;border:0;padding:8px 14px;border-radius:7px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--accent);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.seg.small button{padding:6px 11px;font-size:13px}
+.primary{display:inline-flex;align-items:center;gap:8px;font:inherit;font-weight:600;font-size:15px;background:var(--accent);color:var(--on-accent);border:0;border-radius:10px;padding:11px 22px;cursor:pointer}
+.primary:hover{filter:brightness(1.08)}
+.primary[disabled]{opacity:.65;cursor:default}
+.ghost{font:inherit;font-weight:500;font-size:13px;color:var(--accent);background:transparent;border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
+.ghost:hover{background:var(--accent-soft)}
+
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.steps button{width:100%;display:flex;align-items:center;gap:8px;text-align:left;font:inherit;font-size:13px;font-weight:500;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:8px 10px;cursor:pointer}
+.steps button[aria-current="step"]{border-color:var(--accent);background:var(--accent-soft)}
+.num{display:inline-grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--on-accent);font:700 12px var(--font-body)}
+.caption{margin-block:12px 18px;padding:11px 14px;background:var(--accent-soft);border-radius:9px;min-height:3.2em}
+
+.pipeline{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1.2fr);gap:26px;align-items:start}
+.panel{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:14px;transition:opacity .25s,box-shadow .25s}
+.pipeline>.panel:not(:last-child)::after{content:"";position:absolute;right:-19px;top:30px;border:7px solid transparent;border-left:9px solid var(--soft)}
+.panel.active{box-shadow:0 0 0 2px var(--accent)}
+.panel.pending,.sub.pending{opacity:.3}
+.tag{margin-left:auto;font:500 11px var(--font-body);letter-spacing:.06em;text-transform:uppercase;color:var(--warm);background:var(--warm-soft);padding:3px 8px;border-radius:99px}
+.sub{display:flex;flex-direction:column;gap:9px;padding:11px;border-radius:10px;background:var(--sunk);transition:opacity .25s,box-shadow .25s}
+.sub.on{box-shadow:0 0 0 2px var(--accent)}
+
+textarea{width:100%;font:inherit;font-size:16px;line-height:1.45;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:10px 12px;resize:vertical;min-height:92px}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{display:flex;flex-direction:column;align-items:center;min-width:36px;padding:4px 6px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
+.c-ch{font:600 15px var(--font-mono);line-height:1.3}
+.c-n{font:400 11px var(--font-mono);color:var(--soft)}
+.chip.more{justify-content:center;color:var(--soft);font:500 12px var(--font-mono)}
+.stack{display:flex;flex-direction:column;gap:7px}
+
+.keybox{display:flex;flex-direction:column;gap:4px;background:var(--sunk);padding:10px 12px;border-radius:9px}
+.hex{font-size:12.5px;line-height:1.6;word-break:break-all}
+.hex.warm{color:var(--warm)}
+.dishwrap{display:grid;place-items:center}
+canvas#dish{width:100%;max-width:290px;aspect-ratio:1;display:block}
+.group{border:1px solid var(--line);border-radius:10px;padding:10px 12px 12px;margin:0;min-width:0;display:flex;flex-direction:column;gap:8px}
+.group legend{padding-inline:6px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--soft)}
+.srow{display:grid;grid-template-columns:5.6em minmax(0,1fr) 4.6em;gap:8px;align-items:center}
+.srow label{font-size:13px;color:var(--soft)}
+.srow output{font:500 13px var(--font-mono);text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;min-width:0;accent-color:var(--accent)}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.stats{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+.stats div{min-width:0}
+.stats dt{font-size:12px;color:var(--soft)}
+.stats dd{margin:0;font:500 13px var(--font-mono);font-variant-numeric:tabular-nums}
+.stats dd.ok{color:var(--ok)}
+.stats dd.bad{color:var(--bad)}
+
+.tablewrap{overflow-x:auto}
+table.mix{width:100%;border-collapse:collapse;font-family:var(--font-mono);font-size:13px;font-variant-numeric:tabular-nums}
+.mix th{font:600 11px var(--font-body);letter-spacing:.06em;text-transform:uppercase;color:var(--soft);text-align:right;padding:4px 8px}
+.mix th:first-child,.mix td:first-child{text-align:left}
+.mix td{text-align:right;padding:3px 8px}
+.mix tr.sel td{background:var(--accent-soft)}
+.mix td:last-child{color:var(--warm);font-weight:500}
+.rowbtn{font:600 14px var(--font-mono);color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:6px;min-width:30px;padding:2px 6px;cursor:pointer}
+.bits{display:grid;grid-template-columns:6.4em repeat(8,minmax(0,1fr));gap:3px;align-items:center}
+.bl{font-size:12px;color:var(--soft)}
+.bit{font:500 13px var(--font-mono);text-align:center;padding:4px 0;border-radius:5px;background:var(--bg)}
+.bit.k.one{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.bit.x.flip{background:var(--warm-soft);color:var(--warm);font-weight:600}
+.cipher{background:var(--warm-soft);border-radius:8px;padding:10px 12px}
+
+.walk{margin-top:26px}
+.pick{display:flex;flex-wrap:wrap;gap:5px}
+.pick .rowbtn[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.chain{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.chain li{background:var(--sunk);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.num.alt{background:var(--warm)}
+.bigrow{display:flex;align-items:center;gap:14px}
+.big{font:600 30px var(--font-mono);line-height:1.1}
+.arrow{color:var(--soft);font-size:22px}
+.sm{font-size:13px}
+.ph{font:400 11px var(--font-mono);color:var(--soft);text-align:center}
+.ph.rule{font-size:15px;font-weight:600}
+.ph.rule.diff{color:var(--warm)}
+.bit.one{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.bit.fl{background:var(--warm-soft);color:var(--warm);font-weight:600}
+.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.live-btn{display:inline-flex;align-items:center;gap:8px;font:inherit;font-weight:600;font-size:15px;color:var(--accent);background:transparent;border:1.5px solid var(--accent);border-radius:10px;padding:9px 18px;cursor:pointer}
+.live-btn[aria-pressed="true"]{color:var(--warm);border-color:var(--warm);background:var(--warm-soft)}
+.live-btn .dot{width:9px;height:9px;border-radius:50%;background:currentColor}
+.live-btn[aria-pressed="true"] .dot{animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.live{margin-top:26px}
+.speedrow{display:flex;align-items:center;gap:10px}
+.speedrow label{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--soft)}
+.speedrow output{font:500 13px var(--font-mono);min-width:2.6em}
+.speedrow input{width:120px}
+.prog{height:6px;border-radius:99px;background:var(--sunk);overflow:hidden}
+#prog-fill{height:100%;width:0;background:var(--accent)}
+.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font:400 12.5px/1.5 var(--font-mono)}
+.log li{padding:6px 10px;border-radius:7px;background:var(--bg);overflow-wrap:anywhere}
+.log li.new{background:var(--accent-soft)}
+.log b{color:var(--accent)}
+.flash{animation:flash .9s}
+@keyframes flash{from{background:var(--accent-soft)}}
+@media (prefers-reduced-motion:reduce){.flash,.live-btn .dot{animation:none!important}}
+.why{font-size:13px;color:var(--soft);line-height:1.5}
+.why::before{content:"Why";margin-right:8px;font:700 11px var(--font-body);letter-spacing:.06em;text-transform:uppercase;color:var(--warm)}
+.whybox{display:flex;flex-direction:column;gap:6px}
+.whylist{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--soft);line-height:1.5}
+.whylist li b{color:var(--ink);font-weight:600}
+.big{margin-top:22px}
+.obs{flex-wrap:wrap;max-width:100%}
+.diag{margin:0;display:flex;flex-direction:column;gap:8px}
+.diag figcaption{font-size:13px;color:var(--soft)}
+.diagwrap{overflow-x:auto}
+.diag svg{display:block;width:100%;min-width:660px;height:auto;color:var(--ink)}
+.diag .wirezone{fill:var(--accent-soft);opacity:.55}
+.diag .box{fill:none;stroke:var(--line);stroke-width:1.5}
+.diag .nd rect{stroke-width:1.5}
+.diag .nd.sec rect{fill:var(--warm-soft);stroke:var(--warm)}
+.diag .nd.pub rect{fill:var(--accent-soft);stroke:var(--accent)}
+.diag .nd.rec rect{fill:var(--surface);stroke:var(--soft)}
+.diag .t{font:600 13px var(--font-body);fill:currentColor}
+.diag .s{font:400 10.5px var(--font-body);fill:var(--soft)}
+.diag .zl{font:700 11px var(--font-body);letter-spacing:.08em;fill:var(--soft)}
+.diag .ar{stroke:var(--soft);stroke-width:1.5;fill:none}
+.diag .arw{stroke:var(--accent);stroke-width:2.2;fill:none}
+.diag .al{font:500 10.5px var(--font-mono);fill:var(--soft)}
+.diag .alw{font:500 11.5px var(--font-mono);fill:var(--accent)}
+.diag .eye{fill:currentColor}
+.diag .ahp{fill:var(--soft)}
+.diag .ahwp{fill:var(--accent)}
+.diag [data-see]{transition:opacity .25s}
+.diag[data-obs="wire"] [data-see]:not([data-see~="wire"]),
+.diag[data-obs="soft"] [data-see]:not([data-see~="soft"]),
+.diag[data-obs="dish"] [data-see]:not([data-see~="dish"]){opacity:.13}
+.real{margin-top:26px;gap:18px}
+.real h3{font-size:1rem}
+.trip{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.trip li{background:var(--sunk);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.trip .toy{font-size:12.5px;color:var(--soft)}
+.trip .toy b{color:var(--accent);font-weight:600}
+table.cmp{width:100%;min-width:560px;border-collapse:collapse;font-size:13.5px}
+.cmp th{font:600 11px var(--font-body);letter-spacing:.06em;text-transform:uppercase;color:var(--soft);text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
+.cmp td{padding:8px 10px;vertical-align:top;border-bottom:1px solid var(--line)}
+.cmp td:first-child{font-weight:600;white-space:nowrap}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;background:var(--bg);min-width:0}
+.card ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13.5px}
+.open{margin-top:26px}
+.head6{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
+.tries{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.try{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto;gap:8px 16px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.try .who b{display:block}
+.try .who span{font-size:13px;color:var(--soft)}
+.try .out{min-width:0}
+.try .ks{font:400 11.5px var(--font-mono);color:var(--soft)}
+.try .txt{font:500 14px var(--font-mono);overflow-wrap:anywhere}
+.badge{font:600 12px var(--font-body);padding:4px 10px;border-radius:99px;white-space:nowrap}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}
+.badge.bad{background:var(--bad-soft);color:var(--bad)}
+
+.notes{margin-top:26px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 28px}
+.notes h2{grid-column:1/-1}
+.notes p b{display:block;font-family:var(--font-display);margin-bottom:2px}
+.small-print{grid-column:1/-1;font-size:13px;color:var(--soft);max-width:90ch}
+
+@media (max-width:960px){
+  .pipeline{grid-template-columns:minmax(0,1fr)}
+  .pipeline>.panel:not(:last-child)::after{display:none}
+  .steps{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .notes{grid-template-columns:minmax(0,1fr)}
+  .chain{grid-template-columns:minmax(0,1fr)}
+  .trip,.cards{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:560px){
+  .try{grid-template-columns:minmax(0,1fr) auto}
+  .try .out{grid-column:1/-1;order:3}
+  .stats{grid-template-columns:minmax(0,1fr)}
+  .bits{grid-template-columns:5.2em repeat(8,minmax(0,1fr))}
+  .bar{align-items:stretch}
+  .actions{width:100%}
+  .actions>*{flex:1;justify-content:center}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<main class="app">
+  <header>
+    <h1>Cymatic Lock Toy</h1>
+    <p class="lede">Type a message, press Lock it, and watch it get scrambled with a key. Then swap the key maker from the computer to a simulated cymatic dish and see what changes.</p>
+  </header>
+
+  <section class="panel big" aria-labelledby="big-h">
+    <div class="head6">
+      <h2 id="big-h">The whole system in one picture</h2>
+      <button type="button" class="ghost" id="to-real">Read the real-world version</button>
+    </div>
+    <div class="seg obs" role="group" aria-label="Whose view to show">
+      <button type="button" id="obs-all" aria-pressed="true">Everything</button>
+      <button type="button" id="obs-wire" aria-pressed="false">Thief on the wire</button>
+      <button type="button" id="obs-soft" aria-pressed="false">Thief with your code</button>
+      <button type="button" id="obs-dish" aria-pressed="false">Thief at the dish</button>
+    </div>
+    <figure class="diag" id="diag" data-obs="all">
+      <div class="diagwrap">
+        <svg viewBox="0 0 800 420" role="img" aria-label="Only the tones and the locked message cross the public wire. The pattern, the shape and the key stay inside each sealed box, so a thief on the wire sees only the question and a scrambled message.">
+          <defs>
+            <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path class="ahp" d="M0 0L8 4L0 8z"/></marker>
+            <marker id="ahw" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path class="ahwp" d="M0 0L8 4L0 8z"/></marker>
+          </defs>
+          <rect class="wirezone" x="300" y="38" width="200" height="370"/>
+          <rect class="box" x="10" y="38" width="290" height="370" rx="12"/>
+          <rect class="box" x="500" y="38" width="290" height="370" rx="12"/>
+          <text class="zl" x="155" y="28" text-anchor="middle">YOUR SEALED BOX</text>
+          <text class="zl" x="400" y="28" text-anchor="middle">PUBLIC WIRE</text>
+          <text class="zl" x="645" y="28" text-anchor="middle">RECEIVER'S SEALED BOX</text>
+
+          <g data-see="wire soft dish">
+            <line class="arw" x1="282" y1="76" x2="518" y2="76" marker-end="url(#ahw)"/>
+            <text class="alw" x="400" y="66" text-anchor="middle">tones</text>
+            <text class="s" x="400" y="94" text-anchor="middle">the public question</text>
+          </g>
+          <g data-see="wire soft dish">
+            <line class="arw" x1="282" y1="308" x2="518" y2="308" marker-end="url(#ahw)"/>
+            <text class="alw" x="400" y="298" text-anchor="middle">locked message</text>
+            <text class="s" x="400" y="326" text-anchor="middle">looks like noise</text>
+          </g>
+          <ellipse class="ar" cx="400" cy="166" rx="24" ry="12"/>
+          <circle class="eye" cx="400" cy="166" r="5"/>
+          <text class="s" x="400" y="194" text-anchor="middle">a thief can read this wire</text>
+          <text class="s" x="400" y="238" text-anchor="middle">The pattern, shape and key</text>
+          <text class="s" x="400" y="252" text-anchor="middle">never cross the wire</text>
+
+          <g data-see="wire soft dish" class="nd pub"><rect x="30" y="57" width="250" height="38" rx="8"/><text class="t" x="155" y="73" text-anchor="middle">Tones</text><text class="s" x="155" y="87" text-anchor="middle">the question: three frequencies</text></g>
+          <g data-see="dish" class="nd sec"><rect x="30" y="115" width="250" height="38" rx="8"/><text class="t" x="155" y="131" text-anchor="middle">Dish pattern</text><text class="s" x="155" y="145" text-anchor="middle">only your dish makes this</text></g>
+          <g data-see="dish" class="nd sec"><rect x="30" y="173" width="250" height="38" rx="8"/><text class="t" x="155" y="189" text-anchor="middle">Shape summary</text><text class="s" x="155" y="203" text-anchor="middle">regions, edge, enclosed</text></g>
+          <g data-see="dish" class="nd sec"><rect x="30" y="231" width="250" height="38" rx="8"/><text class="t" x="155" y="247" text-anchor="middle">Key</text><text class="s" x="155" y="261" text-anchor="middle">hash of the shape</text></g>
+          <g data-see="soft dish" class="nd rec"><rect x="30" y="289" width="250" height="38" rx="8"/><text class="t" x="155" y="305" text-anchor="middle">Lock</text><text class="s" x="155" y="319" text-anchor="middle">number machine + mix (XOR)</text></g>
+          <g data-see="dish" class="nd sec"><rect x="30" y="347" width="250" height="38" rx="8"/><text class="t" x="155" y="363" text-anchor="middle">Message</text><text class="s" x="155" y="377" text-anchor="middle">what you want to keep secret</text></g>
+
+          <g data-see="wire soft dish" class="nd pub"><rect x="520" y="57" width="250" height="38" rx="8"/><text class="t" x="645" y="73" text-anchor="middle">Tones</text><text class="s" x="645" y="87" text-anchor="middle">the same question arrives</text></g>
+          <g data-see="dish" class="nd sec"><rect x="520" y="115" width="250" height="38" rx="8"/><text class="t" x="645" y="131" text-anchor="middle">Dish pattern</text><text class="s" x="645" y="145" text-anchor="middle">twin dish or table of its answers</text></g>
+          <g data-see="dish" class="nd sec"><rect x="520" y="173" width="250" height="38" rx="8"/><text class="t" x="645" y="189" text-anchor="middle">Shape summary</text><text class="s" x="645" y="203" text-anchor="middle">the same counts</text></g>
+          <g data-see="dish" class="nd sec"><rect x="520" y="231" width="250" height="38" rx="8"/><text class="t" x="645" y="247" text-anchor="middle">Key</text><text class="s" x="645" y="261" text-anchor="middle">same hash, same key</text></g>
+          <g data-see="soft dish" class="nd rec"><rect x="520" y="289" width="250" height="38" rx="8"/><text class="t" x="645" y="305" text-anchor="middle">Unlock</text><text class="s" x="645" y="319" text-anchor="middle">the same mix undoes the lock</text></g>
+          <g data-see="dish" class="nd sec"><rect x="520" y="347" width="250" height="38" rx="8"/><text class="t" x="645" y="363" text-anchor="middle">Message</text><text class="s" x="645" y="377" text-anchor="middle">back in the clear</text></g>
+
+          <g data-see="soft dish"><line class="ar" x1="155" y1="96" x2="155" y2="113" marker-end="url(#ah)"/><text class="al" x="163" y="109">drive</text></g>
+          <g data-see="soft dish"><line class="ar" x1="155" y1="154" x2="155" y2="171" marker-end="url(#ah)"/><text class="al" x="163" y="167">read</text></g>
+          <g data-see="soft dish"><line class="ar" x1="155" y1="212" x2="155" y2="229" marker-end="url(#ah)"/><text class="al" x="163" y="225">hash</text></g>
+          <g data-see="soft dish"><line class="ar" x1="155" y1="270" x2="155" y2="287" marker-end="url(#ah)"/><text class="al" x="163" y="283">key</text></g>
+          <g data-see="soft dish"><line class="ar" x1="155" y1="345" x2="155" y2="329" marker-end="url(#ah)"/><text class="al" x="163" y="341">message</text></g>
+
+          <g data-see="soft dish"><line class="ar" x1="645" y1="96" x2="645" y2="113" marker-end="url(#ah)"/><text class="al" x="653" y="109">drive</text></g>
+          <g data-see="soft dish"><line class="ar" x1="645" y1="154" x2="645" y2="171" marker-end="url(#ah)"/><text class="al" x="653" y="167">read</text></g>
+          <g data-see="soft dish"><line class="ar" x1="645" y1="212" x2="645" y2="229" marker-end="url(#ah)"/><text class="al" x="653" y="225">hash</text></g>
+          <g data-see="soft dish"><line class="ar" x1="645" y1="270" x2="645" y2="287" marker-end="url(#ah)"/><text class="al" x="653" y="283">key</text></g>
+          <g data-see="soft dish"><line class="ar" x1="645" y1="329" x2="645" y2="345" marker-end="url(#ah)"/><text class="al" x="653" y="341">message</text></g>
+        </svg>
+      </div>
+      <figcaption>Only the tones and the locked message cross the wire. The pattern, the shape and the key stay inside each sealed box.</figcaption>
+    </figure>
+    <p class="plain" id="obs-text"></p>
+  </section>
+
+  <div class="bar">
+    <div class="field">
+      <span class="lab" id="mk-label">Key maker plugin</span>
+      <div class="seg" role="group" aria-labelledby="mk-label">
+        <button type="button" id="mk-dish" aria-pressed="true">Cymatic dish</button>
+        <button type="button" id="mk-computer" aria-pressed="false">Computer random</button>
+      </div>
+    </div>
+    <div class="actions">
+    <button type="button" class="live-btn" id="live-btn" aria-pressed="false"><span class="dot" aria-hidden="true"></span><span id="live-label">Go live</span></button>
+    <button type="button" class="primary" id="play">
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1.5v11l9-5.5z" fill="currentColor"/></svg>
+      <span id="play-label">Lock it</span>
+    </button>
+    </div>
+  </div>
+
+  <ol class="steps" id="steps">
+    <li><button type="button" data-go="1"><span class="num">1</span>Message</button></li>
+    <li><button type="button" data-go="2"><span class="num">2</span>Key</button></li>
+    <li><button type="button" data-go="3"><span class="num">3</span>Keystream</button></li>
+    <li><button type="button" data-go="4"><span class="num">4</span>Mix</button></li>
+    <li><button type="button" data-go="5"><span class="num">5</span>Locked</button></li>
+    <li><button type="button" data-go="6"><span class="num">6</span>Open</button></li>
+  </ol>
+  <p class="caption" id="caption" role="status" aria-live="polite"></p>
+
+  <div class="pipeline">
+    <section class="panel" data-steps="1" aria-label="Message">
+      <h2><span class="num">1</span>Message</h2>
+      <div class="stack">
+        <label class="lab" for="msg">What you want to keep secret</label>
+        <textarea id="msg" maxlength="60" spellcheck="false"></textarea>
+      </div>
+      <div class="stack">
+        <span class="lab">As numbers</span>
+        <div class="chips" id="chips"></div>
+        <p class="soft" style="font-size:13px" id="chips-note"></p>
+      </div>
+      <p class="why" data-why="1"></p>
+    </section>
+
+    <section class="panel" data-steps="2" aria-label="Key maker">
+      <h2><span class="num">2</span>Key maker <span class="tag" id="mk-tag">Dish plugin</span></h2>
+
+      <div id="kc" hidden class="stack" style="gap:12px">
+        <p class="plain">The computer rolls 128 random bits. That is the key. There are about 3.4 × 10³⁸ possible keys, so guessing one is hopeless.</p>
+        <p class="plain soft">The catch is that a computer only follows rules. Its random numbers can be predicted by anyone who learns how they were seeded. A physical source can help with that.</p>
+        <div class="keybox"><span class="lab">Key, written in hex</span><code class="hex" id="kc-key"></code></div>
+        <div><button type="button" class="ghost" id="newkey">Roll a new key</button></div>
+        <p class="why" data-why="2c"></p>
+      </div>
+
+      <div id="kd" class="stack" style="gap:12px">
+        <div class="dishwrap"><canvas id="dish" role="img" aria-label="Simulated dish pattern"></canvas></div>
+        <div class="btnrow">
+          <div class="seg small" role="group" aria-label="Dish view">
+            <button type="button" id="v-sand" aria-pressed="true">Camera view</button>
+            <button type="button" id="v-reg" aria-pressed="false">Topology view</button>
+          </div>
+          <div class="seg small" role="group" aria-label="Which dish">
+            <button type="button" id="d-A" aria-pressed="true">Dish A</button>
+            <button type="button" id="d-B" aria-pressed="false">Dish B</button>
+          </div>
+        </div>
+        <fieldset class="group">
+          <legend>Frequencies you send (public)</legend>
+          <div class="srow"><label for="f0">Tone 1</label><input type="range" id="f0" min="100" max="600" step="1"><output id="o0"></output></div>
+          <div class="srow"><label for="f1">Tone 2</label><input type="range" id="f1" min="100" max="600" step="1"><output id="o1"></output></div>
+          <div class="srow"><label for="f2">Tone 3</label><input type="range" id="f2" min="100" max="600" step="1"><output id="o2"></output></div>
+        </fieldset>
+        <div class="srow" style="grid-template-columns:7.4em minmax(0,1fr) 3.4em"><label for="noise">Read noise</label><input type="range" id="noise" min="0" max="100" step="1"><output id="o-noise"></output></div>
+        <div class="btnrow">
+          <button type="button" class="ghost" id="newdrive">New random tones</button>
+          <button type="button" class="ghost" id="reread">Read the dish again</button>
+        </div>
+        <dl class="stats">
+          <div><dt>Regions found</dt><dd id="st-reg"></dd></div>
+          <div><dt>Touch the edge / enclosed</dt><dd id="st-edge"></dd></div>
+          <div><dt>Pixels changed by noise</dt><dd id="st-px"></dd></div>
+          <div><dt>Shape changed by noise</dt><dd id="st-same"></dd></div>
+        </dl>
+        <div class="keybox">
+          <span class="lab">What the camera sees</span>
+          <code class="hex" id="kd-sig"></code>
+          <span class="soft sm">scrambled by a hash into the key (hex)</span>
+          <code class="hex" id="kd-key"></code>
+        </div>
+        <p class="why" data-why="2d"></p>
+        <div class="whybox">
+          <span class="lab">Why each part is here</span>
+          <ul class="whylist">
+            <li><b>Tones are public.</b> They are only the question. A thief who hears them still has no dish.</li>
+            <li><b>Two dishes.</b> To show that a different physical dish answers the same tones differently.</li>
+            <li><b>Read noise.</b> A real liquid and camera never repeat exactly. This shows the key surviving small wobbles.</li>
+            <li><b>Topology view.</b> Counting regions ignores small pixel changes, so the shape stays steady when the picture wobbles.</li>
+            <li><b>The hash.</b> It turns a short summary into a long scrambled key, and one different region count gives a completely different key.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" data-steps="3,4,5" aria-label="Lock">
+      <h2>Lock</h2>
+      <div class="sub" data-step="3">
+        <h3><span class="num">3</span>Keystream</h3>
+        <p class="soft" style="font-size:13px">The key feeds a number machine. It hands out one number for each letter position, and the same key always gives the same numbers in the same order.</p>
+        <div class="chips" id="ks-chips"></div>
+        <p class="why" data-why="3"></p>
+      </div>
+      <div class="sub" data-step="4">
+        <h3><span class="num">4</span>Mix</h3>
+        <div class="tablewrap">
+          <table class="mix">
+            <thead><tr><th scope="col">Letter</th><th scope="col">Message</th><th scope="col">Keystream</th><th scope="col">Mixed</th></tr></thead>
+            <tbody id="mix-body"></tbody>
+          </table>
+        </div>
+        <p class="soft" style="font-size:13px">Each row mixes one message number with one keystream number. Pick a letter in the first column to follow it bit by bit in the section below.</p>
+        <p class="why" data-why="4"></p>
+      </div>
+      <div class="sub" data-step="5">
+        <h3><span class="num">5</span>Locked message</h3>
+        <div class="cipher"><code class="hex warm" id="ct-hex"></code></div>
+        <p class="soft" style="font-size:13px">If you printed those numbers as letters you would get <code id="ct-txt"></code></p>
+        <p class="why" data-why="5"></p>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel live" id="live" hidden aria-label="Live rotation">
+    <div class="head6">
+      <h2>Live rotation</h2>
+      <div class="speedrow"><label for="speed">Seconds per rotation</label><input type="range" id="speed" min="2" max="8" step="1" value="3"><output id="o-speed">3 s</output></div>
+    </div>
+    <div class="prog" aria-hidden="true"><div id="prog-fill"></div></div>
+    <p class="soft sm" id="live-stat"></p>
+    <ol class="log" id="log" aria-live="off"></ol>
+    <p class="soft sm plain">On each rotation the dish's shape is hashed into a key, the key picks the next tones, the dish moves to them, and the message is locked again. Someone with another dish, or only the tones, stays locked out in the rows below.</p>
+    <div class="whybox">
+      <span class="lab">Why each part is here</span>
+      <ul class="whylist">
+        <li><b>The ripple.</b> A real dish surface vibrates all the time. It is slowed down here so you can watch crests and troughs trade places.</li>
+        <li><b>The re-reads.</b> A camera never sees exactly the same picture twice. Re-reading checks that the shape, and so the key, survives the wobble.</li>
+        <li><b>The shape picks the next tones.</b> Nobody chooses the tones by hand, and a thief without your dish cannot follow the chain.</li>
+        <li><b>Tones where the shape holds steady.</b> Both ends have to get the same key, so tones are picked where noise does not change the shape.</li>
+        <li><b>Rotating at all.</b> If one key leaks, only the messages locked during its window are exposed.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="panel walk" data-steps="4" aria-label="Follow one letter">
+    <div class="head6">
+      <h2>Follow one letter</h2>
+      <div class="pick" id="walk-pick" role="group" aria-label="Choose a letter to follow"></div>
+    </div>
+    <ol class="chain" id="chain"></ol>
+  </section>
+
+  <section class="panel open" data-steps="6" aria-label="Try to open it">
+    <div class="head6">
+      <h2><span class="num">6</span>Try to open it</h2>
+      <button type="button" class="ghost" id="reroll"></button>
+    </div>
+    <ul class="tries" id="tries"></ul>
+    <p class="plain soft" id="try-note"></p>
+    <p class="why" data-why="6"></p>
+  </section>
+
+  <section class="panel real" id="real" aria-label="From the toy to a real build">
+    <h2>One message's whole trip</h2>
+    <ol class="trip">
+      <li><h3><span class="num">1</span>Set up, once, in a safe room</h3><p class="plain">You and the receiver agree how the dish will be used and record how it answers. The receiver needs this later to rebuild the same key.</p><p class="toy"><b>In the toy:</b> pretended. The receiver rows act as if they hold a twin dish.</p></li>
+      <li><h3><span class="num">2</span>Pick tones</h3><p class="plain">Choose three frequencies. They are the question, not the secret, so they can travel in the open.</p><p class="toy"><b>In the toy:</b> the tone sliders.</p></li>
+      <li><h3><span class="num">3</span>The dish answers and the camera reads its shape</h3><p class="plain">The liquid forms a pattern that only this dish makes from these tones. The camera counts regions, edge-touching and enclosed ones, and ignores small wobble.</p><p class="toy"><b>In the toy:</b> the dish picture, the Topology view and the stats.</p></li>
+      <li><h3><span class="num">4</span>The shape becomes a key</h3><p class="plain">A hash scrambles the short shape summary into a long key. The key stays inside the sealed box.</p><p class="toy"><b>In the toy:</b> the key box under the dish.</p></li>
+      <li><h3><span class="num">5</span>Lock the message</h3><p class="plain">The key drives a number machine that makes one secret number per letter. Each letter is mixed with its number.</p><p class="toy"><b>In the toy:</b> the Lock panel and Follow one letter.</p></li>
+      <li><h3><span class="num">6</span>Send it</h3><p class="plain">The locked message and the tones go over the open wire. A thief can read both, and neither opens the message.</p><p class="toy"><b>In the toy:</b> Try to open it, and the thief rows.</p></li>
+      <li><h3><span class="num">7</span>The receiver unlocks</h3><p class="plain">The receiver rebuilds the same shape and key from the same tones, then mixes again to get the message back.</p><p class="toy"><b>In the toy:</b> the You row.</p></li>
+      <li><h3><span class="num">8</span>Rotate</h3><p class="plain">The shape picks the next tones, so each window of messages has its own key. A leaked key opens one window.</p><p class="toy"><b>In the toy:</b> Go live.</p></li>
+    </ol>
+
+    <div class="stack" style="gap:6px">
+      <h3>Why many dimensions matter</h3>
+      <p class="plain">Each tone has a frequency, an amplitude and a phase, so three tones are already nine knobs. The liquid, its volume, the temperature and the shape of the vessel add more. The dish folds all of those knobs into one pattern in a way no simple formula captures, so there are far more possible questions than anyone could record. Whether that really makes the dish hard to copy is the claim to test, not to assume.</p>
+    </div>
+
+    <div class="stack">
+      <h3>The toy next to a real build</h3>
+      <div class="tablewrap">
+        <table class="cmp">
+          <thead><tr><th scope="col">Part</th><th scope="col">In this toy</th><th scope="col">In a real build</th></tr></thead>
+          <tbody>
+            <tr><td>Dish</td><td>A math model of a round plate</td><td>Liquid in a vessel, driven by a speaker or transducer</td></tr>
+            <tr><td>Tones</td><td>Three frequency sliders</td><td>Frequency, amplitude and phase per tone, plus fluid, volume and temperature</td></tr>
+            <tr><td>Camera</td><td>Read from the model, with small drift added</td><td>Many frames, with noise from light, temperature, evaporation and vibration</td></tr>
+            <tr><td>Shape</td><td>Five numbers, so few possible keys</td><td>A much richer topology reading, plus error correction (a fuzzy extractor)</td></tr>
+            <tr><td>Key</td><td>A small toy hash</td><td>A standard hash such as SHA-256, or a key-derivation function</td></tr>
+            <tr><td>Lock</td><td>A small random-number generator plus XOR</td><td>A proven cipher such as AES-GCM</td></tr>
+            <tr><td>Receiver</td><td>A twin dish with the same fingerprint</td><td>Two dishes never match, so the receiver uses a table of enrolled answers or an ordinary key exchange</td></tr>
+            <tr><td>Rotation</td><td>The shape picks the next tones</td><td>The same idea, with tones kept in stable regions</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="stack">
+      <h3>Two ways to build it for real</h3>
+      <div class="cards">
+        <div class="card">
+          <h3>Dish as the key maker</h3>
+          <p class="soft sm">Build this first.</p>
+          <ul>
+            <li>The sealed box turns the dish's shape into a key, with error correction so small drifts give the same key.</li>
+            <li>That key locks the data with a proven cipher such as AES-GCM.</li>
+            <li>To share a key between two places, use an ordinary key exchange such as X25519. The dish adds fresh randomness and ties the key to your hardware.</li>
+            <li>The two sides do not need matching dishes.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Dish as an ID check</h3>
+          <p class="soft sm">This is the PUF idea.</p>
+          <ul>
+            <li>In a safe room, record the dish's answers to many tone sets and store them at the verifier.</li>
+            <li>Later the verifier sends a tone set it has never used. Only the real dish returns the right shape.</li>
+            <li>Each tone set is used once, so a recording cannot be replayed.</li>
+            <li>The weak point is someone recording many tone and shape pairs and training a model to predict the dish.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="stack" style="gap:6px">
+      <h3>Before you trust it</h3>
+      <p class="plain">Train a model on recorded pairs and see whether it predicts new ones. Run the NIST SP 800-22 randomness tests on the key bits. Watch the pattern drift over days with temperature and evaporation. Count how often the same tones give the same shape, which is what the re-read counter in live mode shows.</p>
+    </div>
+  </section>
+
+  <section class="notes">
+    <h2>Where the dish fits</h2>
+    <p><b>The frequencies are the question.</b>You can say them out loud. They are public.</p>
+    <p><b>The dish is the secret.</b>Only this physical dish turns those frequencies into this exact pattern.</p>
+    <p><b>The key comes from the pattern's shape.</b>Noise moves pixels around, but the number of regions stays put, so the key stays put.</p>
+    <p class="small-print">This is a teaching toy. The scrambler here is a small random-number generator mixed in with XOR, and it is not safe for real secrets. The dish is a math model of a round plate, not your hardware. The toy reads only five numbers from the pattern, so it has few possible keys. A real build would read much more of the pattern, add error correction, and hand the key to a proven cipher such as AES-GCM.</p>
+  </section>
+</main>
+
+<script id="core">
+var Core=(function(){
+'use strict';
+function cyrb128(str){
+  var h1=1779033703,h2=3144134277,h3=1013904242,h4=2773480762;
+  for(var i=0,k;i<str.length;i++){
+    k=str.charCodeAt(i);
+    h1=h2^Math.imul(h1^k,597399067);
+    h2=h3^Math.imul(h2^k,2869860233);
+    h3=h4^Math.imul(h3^k,951274213);
+    h4=h1^Math.imul(h4^k,2716044179);
+  }
+  h1=Math.imul(h3^(h1>>>18),597399067);
+  h2=Math.imul(h4^(h2>>>22),2869860233);
+  h3=Math.imul(h1^(h3>>>17),951274213);
+  h4=Math.imul(h2^(h4>>>19),2716044179);
+  h1^=(h2^h3^h4);h2^=h1;h3^=h1;h4^=h1;
+  return [h1>>>0,h2>>>0,h3>>>0,h4>>>0];
+}
+function sfc32(a,b,c,d){
+  return function(){
+    a|=0;b|=0;c|=0;d|=0;
+    var t=(a+b|0)+d|0;
+    d=d+1|0;
+    a=b^b>>>9;
+    b=c+(c<<3)|0;
+    c=(c<<21|c>>>11);
+    c=c+t|0;
+    return (t>>>0)/4294967296;
+  };
+}
+function rngFrom(s){
+  var h=cyrb128(String(s));
+  var r=sfc32(h[0],h[1],h[2],h[3]);
+  for(var i=0;i<12;i++)r();
+  return r;
+}
+function besselJ(m,x){
+  var h=x/2,term=Math.pow(h,m);
+  for(var i=2;i<=m;i++)term/=i;
+  var sum=term,h2=h*h;
+  for(var j=1;j<100;j++){
+    term*=-h2/(j*(j+m));
+    sum+=term;
+    if(j>h&&Math.abs(term)<1e-13)break;
+  }
+  return sum;
+}
+var N=112,R=256;
+function radialLUT(m,k){
+  var t=new Float32Array(R+2);
+  for(var i=0;i<=R;i++)t[i]=besselJ(m,k*i/R);
+  t[R+1]=t[R];
+  return t;
+}
+function lut(t,r){
+  var f=r*R,i=f|0;
+  if(i>=R)i=R-1;
+  var a=f-i;
+  return t[i]*(1-a)+t[i+1]*a;
+}
+function makeFingerprint(id){
+  var r=rngFrom('dish-'+id),out=[];
+  for(var i=0;i<3;i++){
+    out.push({s:0.9+0.2*r(),psi:Math.PI*r(),psi2:Math.PI*r(),g:0.15+0.35*r(),w:0.6+0.8*r()});
+  }
+  return out;
+}
+var IDEAL=[0,1,2].map(function(){return {s:1,psi:0,psi2:0,g:0.25,w:1};});
+function buildComps(fp,freqs,n,rng){
+  function j(){return rng?(rng()-0.5)*2:0;}
+  return freqs.map(function(f,i){
+    var p=fp[i],m=2+(Math.floor(f/37)%7);
+    var k=(f/22)*p.s*(1+j()*n*0.003);
+    return {m:m,k:k,w:p.w*(1+j()*n*0.04),psi:p.psi+j()*n*0.02,psi2:p.psi2+j()*n*0.02,g:p.g,
+      t1:radialLUT(m,k),t2:radialLUT(m+1,k)};
+  });
+}
+function labelRegions(v,inside){
+  var lab=new Int32Array(N*N).fill(-1),regs=[],stack=new Int32Array(N*N);
+  for(var s0=0;s0<N*N;s0++){
+    if(!inside[s0]||lab[s0]!==-1)continue;
+    var sign=v[s0]>0,id=regs.length,sp=0,size=0,rim=false,peak=0;
+    stack[sp++]=s0;lab[s0]=id;
+    while(sp){
+      var c=stack[--sp];size++;if(Math.abs(v[c])>peak)peak=Math.abs(v[c]);
+      var cx=c%N,cy=(c/N)|0;
+      var nb=[cx>0?c-1:-1,cx<N-1?c+1:-1,cy>0?c-N:-1,cy<N-1?c+N:-1];
+      for(var q=0;q<4;q++){
+        var u=nb[q];
+        if(u<0||!inside[u]){rim=true;continue;}
+        if(lab[u]===-1&&(v[u]>0)===sign){lab[u]=id;stack[sp++]=u;}
+      }
+    }
+    regs.push({sign:sign,size:size,rim:rim,ignored:false,peak:peak});
+  }
+  return {lab:lab,regs:regs};
+}
+function summarize(regs,cnt){
+  var minC=Math.max(8,Math.round(cnt*0.03)),pr=0,pi=0,nr=0,ni=0,posA=0,keptA=0;
+  regs.forEach(function(g){
+    if(g.size<minC||g.peak<0.15){g.ignored=true;return;}
+    keptA+=g.size;
+    if(g.sign){if(g.rim)pr++;else pi++;posA+=g.size;}
+    else{if(g.rim)nr++;else ni++;}
+  });
+  var a5=Math.round(posA/Math.max(1,keptA)*5);
+  return {pr:pr,pi:pi,nr:nr,ni:ni,a5:a5,total:pr+pi+nr+ni,key:pr+'.'+pi+'.'+nr+'.'+ni+'.'+a5};
+}
+function readDish(fp,freqs,n,seed){
+  var rng=n>0?rngFrom('read'+seed):null;
+  var cs=buildComps(fp,freqs,n,rng);
+  var v=new Float32Array(N*N),inside=new Uint8Array(N*N),cnt=0;
+  for(var iy=0;iy<N;iy++){
+    var y=(iy+0.5)/N*2-1;
+    for(var ix=0;ix<N;ix++){
+      var x=(ix+0.5)/N*2-1,r=Math.sqrt(x*x+y*y),idx=iy*N+ix;
+      if(r>1)continue;
+      inside[idx]=1;cnt++;
+      var th=Math.atan2(y,x),s=0;
+      for(var c=0;c<cs.length;c++){
+        var q=cs[c];
+        s+=q.w*(lut(q.t1,r)*Math.cos(q.m*(th+q.psi))+q.g*lut(q.t2,r)*Math.cos((q.m+1)*(th+q.psi2)));
+      }
+      v[idx]=s;
+    }
+  }
+  var L=labelRegions(v,inside);
+  return {v:v,inside:inside,cnt:cnt,lab:L.lab,regs:L.regs,sig:summarize(L.regs,cnt)};
+}
+function keyFromSig(s){
+  var w=cyrb128('cym|'+s),b=new Uint8Array(16);
+  for(var i=0;i<4;i++){b[i*4]=w[i]>>>24;b[i*4+1]=(w[i]>>>16)&255;b[i*4+2]=(w[i]>>>8)&255;b[i*4+3]=w[i]&255;}
+  return b;
+}
+function keystream(kb,len){
+  var w=[];
+  for(var i=0;i<4;i++)w.push(((kb[i*4]<<24)|(kb[i*4+1]<<16)|(kb[i*4+2]<<8)|kb[i*4+3])>>>0);
+  var r=sfc32(w[0],w[1],w[2],w[3]);
+  for(var j=0;j<12;j++)r();
+  var o=new Uint8Array(len);
+  for(var k=0;k<len;k++)o[k]=Math.floor(r()*256);
+  return o;
+}
+function xorBytes(a,b){
+  var o=new Uint8Array(a.length);
+  for(var i=0;i<a.length;i++)o[i]=a[i]^b[i];
+  return o;
+}
+function toHex(b){
+  var s='';
+  for(var i=0;i<b.length;i++)s+=(b[i]<16?'0':'')+b[i].toString(16);
+  return s;
+}
+return {N:N,rngFrom:rngFrom,makeFingerprint:makeFingerprint,IDEAL:IDEAL,readDish:readDish,keyFromSig:keyFromSig,keystream:keystream,xorBytes:xorBytes,toHex:toHex};
+})();
+</script>
+
+<script id="app">
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id);};
+var reduced=false;
+try{reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
+var enc=new TextEncoder();
+var fps={A:Core.makeFingerprint('A'),B:Core.makeFingerprint('B')};
+function randKey(){
+  var b=new Uint8Array(16);
+  try{crypto.getRandomValues(b);}catch(e){for(var i=0;i<16;i++)b[i]=Math.floor(Math.random()*256);}
+  return b;
+}
+var S={mode:'dish',dish:'A',freqs:[176,307,464],noise:12,view:'sand',msg:'meet me at the dish at noon',seed:1,sel:0,step:0,playing:false,compKey:randKey(),guess:1};
+var M=null;
+
+function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
+function printable(b){return b===32?'␣':(b>32&&b<127)?String.fromCharCode(b):'·';}
+function garble(bytes){return Array.prototype.map.call(bytes,function(b){return (b>=32&&b<127)?String.fromCharCode(b):'·';}).join('');}
+function spaced(hex,n){var o=[];for(var i=0;i<hex.length;i+=n)o.push(hex.slice(i,i+n));return o.join(' ');}
+function decode(bytes,expect){
+  try{var t=new TextDecoder('utf-8',{fatal:true}).decode(bytes);return {ok:t===expect,text:t};}
+  catch(e){return {ok:false,text:null};}
+}
+function guessKey(){
+  var r=Core.rngFrom('guess'+S.guess),b=new Uint8Array(16);
+  for(var i=0;i<16;i++)b[i]=Math.floor(r()*256);
+  return b;
+}
+
+function compute(){
+  var bytes=enc.encode(S.msg),len=bytes.length,m={bytes:bytes,len:len},n=S.noise/100*1.5;
+  var fp=fps[S.dish],other=fps[S.dish==='A'?'B':'A'];
+  if(S.mode==='dish'){
+    var clean=Core.readDish(fp,S.freqs,0,0),cur=Core.readDish(fp,S.freqs,n,S.seed);
+    var diff=0;
+    for(var i=0;i<cur.v.length;i++){if(cur.inside[i]&&((cur.v[i]>0)!==(clean.v[i]>0)))diff++;}
+    m.cur=cur;m.same=cur.sig.key===clean.sig.key;m.diffPct=diff/cur.cnt*100;
+    m.key=Core.keyFromSig(cur.sig.key);
+  }else{m.key=S.compKey;}
+  m.ks=Core.keystream(m.key,len);
+  m.cipher=Core.xorBytes(bytes,m.ks);
+  var tries=[];
+  if(S.mode==='dish'){
+    var r1=Core.readDish(fp,S.freqs,n,S.seed+1000),r2=Core.readDish(other,S.freqs,n,S.seed+2000),r3=Core.readDish(Core.IDEAL,S.freqs,0,0);
+    tries=[
+      {who:'You',sub:'Same dish, same tones, a fresh read',kb:Core.keyFromSig(r1.sig.key)},
+      {who:'Thief with another dish',sub:'Same tones, different physical dish',kb:Core.keyFromSig(r2.sig.key)},
+      {who:'Thief who knows only the tones',sub:'No dish, so a textbook pattern stands in',kb:Core.keyFromSig(r3.sig.key)}
+    ];
+  }else{
+    tries=[
+      {who:'You',sub:'Uses the saved key',kb:S.compKey},
+      {who:'Thief guessing',sub:'Tries one random key out of 3.4 × 10³⁸',kb:guessKey()}
+    ];
+  }
+  tries.forEach(function(t){
+    var out=Core.xorBytes(m.cipher,Core.keystream(t.kb,len)),d=decode(out,S.msg);
+    t.ok=d.ok&&len>0;t.text=d.ok?d.text:garble(out);t.hex=Core.toHex(t.kb).slice(0,8);
+  });
+  m.tries=tries;
+  return m;
+}
+
+function renderMessage(){
+  var box=$('chips');box.textContent='';
+  var rows=Math.min(8,M.len);
+  for(var i=0;i<rows;i++){
+    var c=el('div','chip');c.appendChild(el('span','c-ch',printable(M.bytes[i])));c.appendChild(el('span','c-n',String(M.bytes[i])));box.appendChild(c);
+  }
+  if(M.len>8)box.appendChild(el('div','chip more','+'+(M.len-8)));
+  $('chips-note').textContent=M.len?('Showing the first '+rows+' of '+M.len+'. Every letter is one number from 0 to 255.'):'Type something above to lock it.';
+}
+function renderKey(){
+  $('kc').hidden=S.mode!=='dish'?false:true;
+  $('kd').hidden=S.mode==='dish'?false:true;
+  $('mk-tag').textContent=S.mode==='dish'?'Dish plugin':'Computer';
+  $('mk-dish').setAttribute('aria-pressed',S.mode==='dish');
+  $('mk-computer').setAttribute('aria-pressed',S.mode!=='dish');
+  if(S.mode!=='dish'){$('kc-key').textContent=spaced(Core.toHex(S.compKey),8);return;}
+  for(var i=0;i<3;i++){$('f'+i).value=S.freqs[i];$('o'+i).textContent=S.freqs[i]+' Hz';}
+  $('noise').value=S.noise;$('o-noise').textContent=S.noise+'%';
+  $('d-A').setAttribute('aria-pressed',S.dish==='A');$('d-B').setAttribute('aria-pressed',S.dish==='B');
+  $('v-sand').setAttribute('aria-pressed',S.view==='sand');$('v-reg').setAttribute('aria-pressed',S.view==='reg');
+  var g=M.cur.sig;
+  $('st-reg').textContent=g.total+' ('+(g.pr+g.pi)+' crests, '+(g.nr+g.ni)+' troughs)';
+  $('st-edge').textContent=(g.pr+g.nr)+' / '+(g.pi+g.ni);
+  $('st-px').textContent=M.diffPct.toFixed(1)+'%';
+  var s=$('st-same');s.textContent=M.same?'No, same shape':'Yes, shape changed';s.className=M.same?'ok':'bad';
+  $('kd-sig').textContent=g.pr+' edge crests, '+g.pi+' enclosed crests, '+g.nr+' edge troughs, '+g.ni+' enclosed troughs, crest area '+g.a5+' of 5';
+  $('kd-key').textContent=spaced(Core.toHex(M.key),8);
+  $('dish').setAttribute('aria-label','Simulated dish pattern with '+g.total+' regions');
+  drawDish();
+}
+function renderLock(){
+  var kc=$('ks-chips');kc.textContent='';
+  for(var q=0;q<Math.min(8,M.len);q++){var kchip=el('div','chip');kchip.appendChild(el('span','c-ch','#'+(q+1)));kchip.appendChild(el('span','c-n',String(M.ks[q])));kc.appendChild(kchip);}
+  if(M.len>8)kc.appendChild(el('div','chip more','+'+(M.len-8)));
+  $('ct-hex').textContent=M.len?spaced(Core.toHex(M.cipher),2):'(nothing to lock yet)';
+  $('ct-txt').textContent=M.len?garble(M.cipher):'';
+  var tb=$('mix-body');tb.textContent='';
+  var rows=Math.min(8,M.len);
+  if(S.sel>=rows)S.sel=0;
+  for(var i=0;i<rows;i++){
+    var tr=el('tr',i===S.sel?'sel':''),td=el('td');
+    var b=el('button','rowbtn',printable(M.bytes[i]));b.type='button';b.setAttribute('data-i',i);b.setAttribute('aria-label','Letter '+(i+1)+', show its bits');
+    td.appendChild(b);tr.appendChild(td);
+    [M.bytes[i],M.ks[i],M.cipher[i]].forEach(function(x){tr.appendChild(el('td','',String(x)));});
+    tb.appendChild(tr);
+  }
+}
+var WALKWHY={
+  A:'Math only works on numbers, so every letter has to become one first.',
+  B:'Computers store numbers as on/off switches, and mixing happens one switch at a time. That is why we look at bits.',
+  C:'The mix needs a secret number for each letter, and the key is the only source. A different key would give a different number here.',
+  D:'Flipping a bit wherever the key’s bit is 1 scrambles the letter in a way only the key predicts. This same-gives-0, different-gives-1 rule is called XOR.',
+  E:'Turning the switches back into a normal number gives the locked number that you can store or send.',
+  F:'Unlocking has to be easy for the key holder, so the lock uses a step that undoes itself. Mixing again with the same number flips every bit back, and a thief without that number cannot know which bits to flip.'
+};
+var PV=[128,64,32,16,8,4,2,1];
+function bits8(n){var o=[];for(var b=7;b>=0;b--)o.push((n>>b)&1);return o;}
+function sumText(n){var p=[];bits8(n).forEach(function(v,i){if(v)p.push(PV[i]);});return (p.length?p.join(' + '):'0')+' = '+n;}
+function nameOf(b){return b===32?'a space':'“'+printable(b)+'”';}
+function addPV(g){g.appendChild(el('div','bl','Worth'));PV.forEach(function(p){g.appendChild(el('div','ph',String(p)));});}
+function addRow(g,label,bits,warm){
+  g.appendChild(el('div','bl',label));
+  for(var j=0;j<8;j++)g.appendChild(el('div','bit'+(bits[j]?(warm?' fl':' one'):''),String(bits[j])));
+}
+function addRule(g,x,y){
+  g.appendChild(el('div','bl','Same?'));
+  for(var j=0;j<8;j++)g.appendChild(el('div','ph rule'+(x[j]!==y[j]?' diff':''),x[j]===y[j]?'=':'≠'));
+}
+function renderWalk(){
+  var pick=$('walk-pick'),ch=$('chain');pick.textContent='';ch.textContent='';
+  if(!M.len){ch.appendChild(el('li','','Type a message to follow a letter.'));return;}
+  var rows=Math.min(8,M.len);
+  if(S.sel>=rows)S.sel=0;
+  for(var q=0;q<rows;q++){
+    var pb=el('button','rowbtn',printable(M.bytes[q]));pb.type='button';pb.setAttribute('data-i',q);
+    pb.setAttribute('aria-pressed',q===S.sel);pb.setAttribute('aria-label','Follow letter '+(q+1));pick.appendChild(pb);
+  }
+  var i=S.sel,a=M.bytes[i],k=M.ks[i],c=M.cipher[i],ab=bits8(a),kb=bits8(k),cb=bits8(c);
+  function item(tag,title,build){
+    var li=el('li'),h=el('h3');
+    h.appendChild(el('span','num alt',tag));h.appendChild(document.createTextNode(title));
+    li.appendChild(h);build(li);li.appendChild(el('p','why',WALKWHY[tag]));ch.appendChild(li);
+  }
+  item('A','Letter to number',function(li){
+    var r=el('div','bigrow');r.appendChild(el('span','big',printable(a)));r.appendChild(el('span','arrow','→'));r.appendChild(el('span','big',String(a)));
+    li.appendChild(r);
+    li.appendChild(el('p','soft sm','Position '+(i+1)+' of your message is '+nameOf(a)+'. Every letter has a code number, and this one is '+a+'.'));
+  });
+  item('B','Number to switches',function(li){
+    var g=el('div','bits');addPV(g);addRow(g,'Switches',ab);li.appendChild(g);
+    li.appendChild(el('p','soft sm','A computer writes a number as 8 on/off switches. Each switch that is on (1) adds its worth. '+sumText(a)+'.'));
+  });
+  item('C','The key’s number for this spot',function(li){
+    var r=el('div','bigrow');r.appendChild(el('span','big','#'+(i+1)));r.appendChild(el('span','arrow','→'));r.appendChild(el('span','big',String(k)));
+    li.appendChild(r);
+    var g=el('div','bits');addPV(g);addRow(g,'Switches',kb);li.appendChild(g);
+    li.appendChild(el('p','soft sm','The key’s number machine gave '+k+' for position '+(i+1)+'. Anyone with the same key gets the same number here.'));
+  });
+  item('D','Mix bit by bit',function(li){
+    var g=el('div','bits');addRow(g,'Message',ab);addRow(g,'Keystream',kb);addRule(g,ab,kb);addRow(g,'Result',cb,true);li.appendChild(g);
+    li.appendChild(el('p','soft sm','Line the switches up. Where the two bits are the same, the result is 0. Where they differ, the result is 1.'));
+  });
+  item('E','Switches to locked number',function(li){
+    var g=el('div','bits');addPV(g);addRow(g,'Result',cb,true);li.appendChild(g);
+    li.appendChild(el('p','soft sm','Add up the worth of the switches that are on. '+sumText(c)+'. So '+nameOf(a)+' ('+a+') gets locked as '+c+'.'));
+  });
+  item('F','Unlock with the same key',function(li){
+    var g=el('div','bits');addRow(g,'Locked',cb,true);addRow(g,'Keystream',kb);addRule(g,cb,kb);addRow(g,'Back',ab);li.appendChild(g);
+    li.appendChild(el('p','soft sm','Mixing '+c+' with the same '+k+' flips the same bits back and gives '+a+', which is '+nameOf(a)+' again. Without '+k+', nobody knows which bits to flip.'));
+  });
+}
+function renderTries(){
+  var ul=$('tries');ul.textContent='';
+  M.tries.forEach(function(t){
+    var li=el('li','try'),who=el('div','who');
+    who.appendChild(el('b','',t.who));who.appendChild(el('span','',t.sub));
+    var out=el('div','out');out.appendChild(el('div','ks','key '+t.hex+'…'));out.appendChild(el('div','txt',M.len?t.text:'(empty)'));
+    li.appendChild(who);li.appendChild(out);
+    li.appendChild(el('span','badge '+(t.ok?'ok':'bad'),t.ok?'Opened':'Gibberish'));
+    ul.appendChild(li);
+  });
+  $('reroll').textContent=S.mode==='dish'?'Read the dish again':'Try a new guess';
+  var note;
+  if(S.mode==='dish'){
+    note=M.tries[0].ok
+      ?'Same dish, same tones, same shape, same key. A different dish makes a different pattern, so its key fails. Knowing the tones is not enough.'
+      :'The read drifted far enough to change the shape summary, so the key changed too. Real systems add error correction (a fuzzy extractor) so small drifts still give the same key. Lower the read noise or read again.';
+  }else{
+    note='The saved key opens it. A guessed key gives gibberish, and a computer cannot try 3.4 × 10³⁸ keys.';
+  }
+  $('try-note').textContent=note;
+}
+
+function tok(n){
+  var h=getComputedStyle(document.documentElement).getPropertyValue(n).trim(),m=/^#([0-9a-f]{6})$/i.exec(h),v=parseInt(m?m[1]:'000000',16);
+  return [(v>>16)&255,(v>>8)&255,v&255];
+}
+var off=document.createElement('canvas');off.width=off.height=Core.N;
+function drawDish(cr,t){
+  var cur0=cr||(M&&M.cur);
+  if(!cur0)return;
+  var cv=$('dish'),size=cv.clientWidth||280,dpr=Math.min(2,window.devicePixelRatio||1),W=Math.round(size*dpr);
+  if(cv.width!==W){cv.width=W;cv.height=W;}
+  var N=Core.N,octx=off.getContext('2d'),img=octx.createImageData(N,N),d=img.data,cur=cur0,wob=(t!=null&&S.view==='sand')?Math.cos(t*4.4):0;
+  var water=tok('--dish-water'),pos=tok('--dish-pos'),neg=tok('--dish-neg'),sand=tok('--dish-sand'),acc=tok('--accent'),warm=tok('--warm');
+  for(var i=0;i<N*N;i++){
+    var o=i*4;
+    if(!cur.inside[i]){d[o+3]=0;continue;}
+    var c;
+    if(S.view==='sand'){
+      var v=cur.v[i],s=Math.exp(-(v*v)/(2*0.05*0.05)),base=v>0?pos:neg,sh=1+0.55*wob*Math.max(-1,Math.min(1,v*2.2));
+      c=[base[0]*sh*(1-s)+sand[0]*s,base[1]*sh*(1-s)+sand[1]*s,base[2]*sh*(1-s)+sand[2]*s];
+    }else{
+      var rg=cur.regs[cur.lab[i]];
+      if(rg.ignored)c=water;
+      else{
+        c=rg.sign?acc:warm;
+        var x=i%N,edge=false;
+        [x>0?i-1:-1,x<N-1?i+1:-1,i>=N?i-N:-1,i<N*N-N?i+N:-1].forEach(function(u){if(u>=0&&cur.inside[u]&&cur.lab[u]!==cur.lab[i])edge=true;});
+        if(edge)c=water;
+      }
+    }
+    d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=255;
+  }
+  octx.putImageData(img,0,0);
+  var ctx=cv.getContext('2d');
+  ctx.clearRect(0,0,W,W);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  ctx.drawImage(off,0,0,W,W);
+  var rim=tok('--dish-rim'),lw=Math.max(3,W*0.016);
+  ctx.beginPath();ctx.arc(W/2,W/2,W/2-lw/2,0,Math.PI*2);ctx.lineWidth=lw;ctx.strokeStyle='rgb('+rim.join(',')+')';ctx.stroke();
+}
+
+var CAP={
+  0:'Press Lock it to watch the six steps. You can also click a step to read what it does. Everything updates live as you type or turn the dish controls.',
+  1:'Your message becomes numbers. A computer stores every letter as a number from 0 to 255.',
+  3:'The key feeds a number machine that hands out one number for each letter position. This run of numbers is the keystream.',
+  4:'Each message number is mixed with its keystream number, bit by bit. Same bits give 0, different bits give 1 (this is called XOR). Follow one letter below to see every bit.',
+  5:'What is left is the locked message. Without the key it looks like noise.',
+  6:'Now test it. The right key brings the message back. Anything else gives gibberish.'
+};
+var WHY={
+  '1':'Computers can only do math on numbers, so letters have to become numbers first. Nothing is hidden yet.',
+  '2c':'Locking needs a secret that only you and the person you trust share. If it can be guessed the lock is useless, so the key must be long and unpredictable.',
+  '2d':'A thief can hear the tones but cannot rebuild the pattern without your dish, and reading the shape instead of the pixels keeps the key steady through noise.',
+  '3':'A key is short but a message can be long. The number machine stretches one key into one secret number per letter, and the same key always rebuilds the same numbers so the receiver can undo the lock.',
+  '4':'Flipping bits wherever the key says 1 scrambles each letter in a way only the key predicts. This mix (XOR) undoes itself, so doing it twice with the same number gives back the original.',
+  '5':'These locked numbers are safe to send or store. Without the key they look like noise.',
+  '6':'A lock only matters if the right key opens it and every other key fails. This test shows both.'
+};
+function whyFor(n){return n===2?WHY[S.mode==='dish'?'2d':'2c']:WHY[String(n)];}
+function capFor(n){
+  if(n===2)return S.mode==='dish'
+    ?'The dish is the key maker. The tones go in, the dish makes a pattern, and the pattern is read as a shape: how many regions, how many touch the edge, how many are enclosed. That shape is hashed into the key.'
+    :'The key maker rolls 128 random bits. Whoever holds this key can lock and unlock the message.';
+  return CAP[n];
+}
+function paintSteps(){
+  var btns=document.querySelectorAll('#steps button');
+  Array.prototype.forEach.call(btns,function(b){
+    if(+b.getAttribute('data-go')===S.step)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-steps]'),function(p){
+    var st=p.getAttribute('data-steps').split(',').map(Number),first=Math.min.apply(null,st);
+    p.classList.toggle('active',st.indexOf(S.step)>-1);
+    p.classList.toggle('pending',S.playing&&first>S.step);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.sub'),function(p){
+    var n=+p.getAttribute('data-step');
+    p.classList.toggle('on',n===S.step);
+    p.classList.toggle('pending',S.playing&&n>S.step);
+  });
+  $('caption').textContent=capFor(S.step)+(S.step?' Why: '+whyFor(S.step):'');
+}
+function setStep(n){S.step=n;paintSteps();}
+function wait(ms){return new Promise(function(r){setTimeout(r,ms);});}
+async function play(){
+  if(S.playing)return;
+  S.playing=true;$('play').disabled=true;$('play-label').textContent='Locking…';
+  for(var s=1;s<=6;s++){
+    setStep(s);
+    var t=document.querySelector('.panel.active');
+    if(t&&t.scrollIntoView)t.scrollIntoView({block:'nearest',behavior:reduced?'auto':'smooth'});
+    await wait(reduced?500:1700);
+  }
+  S.playing=false;S.step=0;
+  $('play').disabled=false;$('play-label').textContent='Lock it again';
+  paintSteps();
+  $('caption').textContent='Done. Change the message, the tones or the dish and watch the key and the locked message update.';
+}
+
+function update(){
+  M=compute();
+  renderMessage();renderKey();renderLock();renderWalk();renderTries();paintSteps();
+}
+
+$('msg').value=S.msg;
+$('msg').addEventListener('input',function(e){S.msg=e.target.value;update();});
+$('mk-dish').addEventListener('click',function(){S.mode='dish';update();});
+$('mk-computer').addEventListener('click',function(){if(S.live)setLive(false);S.mode='computer';update();});
+$('play').addEventListener('click',play);
+$('newkey').addEventListener('click',function(){S.compKey=randKey();update();});
+$('d-A').addEventListener('click',function(){S.dish='A';update();});
+$('d-B').addEventListener('click',function(){S.dish='B';update();});
+$('v-sand').addEventListener('click',function(){S.view='sand';update();});
+$('v-reg').addEventListener('click',function(){S.view='reg';update();});
+[0,1,2].forEach(function(i){$('f'+i).addEventListener('input',function(e){S.freqs[i]=+e.target.value;update();});});
+$('noise').addEventListener('input',function(e){S.noise=+e.target.value;update();});
+$('newdrive').addEventListener('click',function(){S.freqs=[0,1,2].map(function(){return 110+Math.floor(Math.random()*480);});update();});
+function reread(){if(S.mode==='dish')S.seed+=1;else S.guess+=1;update();}
+$('reread').addEventListener('click',reread);
+$('reroll').addEventListener('click',reread);
+$('mix-body').addEventListener('click',function(e){
+  var b=e.target.closest?e.target.closest('.rowbtn'):null;
+  if(b){S.sel=+b.getAttribute('data-i');renderLock();renderWalk();}
+});
+$('walk-pick').addEventListener('click',function(e){
+  var b=e.target.closest?e.target.closest('.rowbtn'):null;
+  if(b){S.sel=+b.getAttribute('data-i');renderLock();renderWalk();}
+});
+$('steps').addEventListener('click',function(e){
+  var b=e.target.closest?e.target.closest('button[data-go]'):null;
+  if(!b||S.playing)return;
+  var n=+b.getAttribute('data-go');
+  setStep(S.step===n?0:n);
+});
+try{
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',function(){drawDish();});
+  new MutationObserver(function(){drawDish();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+}catch(e){}
+try{new ResizeObserver(function(){drawDish();}).observe($('dish'));}catch(e){window.addEventListener('resize',function(){drawDish();});}
+
+/* ---------- live mode ---------- */
+var L={interval:3000,lastRot:0,morph:null,n:0,reads:0,matched:0,lastChk:0,lastDraw:0,lastStat:0,log:[],raf:0};
+function nextTones(fp,key){
+  var r=Core.rngFrom('next|'+Core.toHex(key)),nz=S.noise/100*1.5,f=null;
+  for(var tries=0;tries<25;tries++){
+    f=[0,1,2].map(function(){return 150+Math.floor(r()*400);});
+    var base=Core.readDish(fp,f,0,0).sig.key,ok=true;
+    for(var s=1;s<=3&&ok;s++){if(Core.readDish(fp,f,nz,s).sig.key!==base)ok=false;}
+    if(ok)break;
+  }
+  return f;
+}
+function renderLog(){
+  var ol=$('log');ol.textContent='';
+  L.log.forEach(function(e,i){
+    var li=el('li',i===0?'new':'');
+    li.appendChild(el('b','','#'+e.n));
+    li.appendChild(document.createTextNode(' tones '+e.tones.join(' · ')+' Hz → shape '+e.shape+' → key '+e.key+'… → locked '+e.ct+'…'));
+    ol.appendChild(li);
+  });
+}
+function logEntry(){
+  L.log.unshift({n:L.n,tones:S.freqs.slice(),shape:M.cur.sig.key,key:Core.toHex(M.key).slice(0,8),ct:spaced(Core.toHex(M.cipher).slice(0,8),2)});
+  if(L.log.length>6)L.log.pop();
+  renderLog();
+}
+function renderLiveStat(now){
+  var s;
+  if(L.morph)s='Rotating: the dish is moving to the next tones…';
+  else{
+    var left=Math.max(0,Math.ceil((L.interval-(now-L.lastRot))/1000));
+    s=(L.reads?'Shape re-read '+L.reads+' times, matched '+L.matched+'. ':'')+'Next rotation in '+left+' s.';
+  }
+  $('live-stat').textContent=s;
+}
+function flash(){
+  Array.prototype.forEach.call(document.querySelectorAll('.cipher,#kd .keybox,.try'),function(e){
+    e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash');
+  });
+}
+function finishRotation(now){
+  S.freqs=L.morph.to.slice();L.morph=null;L.n++;S.seed=1+(L.n%3);
+  update();logEntry();L.lastRot=now;flash();
+}
+function frame(){
+  if(!S.live)return;
+  var now=performance.now(),t=now/1000,cr=null,doDraw=now-L.lastDraw>30;
+  if(!L.morph&&now-L.lastRot>=L.interval){
+    L.morph={from:S.freqs.slice(),to:nextTones(fps[S.dish],M.key),start:now,dur:reduced?200:1000};
+  }
+  if(L.morph){
+    var p=Math.min(1,(now-L.morph.start)/L.morph.dur),e=p*p*(3-2*p);
+    if(p>=1)finishRotation(now);
+    else if(doDraw){
+      var tn=L.morph.from.map(function(f,i){return f+(L.morph.to[i]-f)*e;});
+      cr=Core.readDish(fps[S.dish],tn,S.noise/100*1.5,S.seed);
+    }
+  }else if(now-L.lastChk>700){
+    L.lastChk=now;
+    var rr=Core.readDish(fps[S.dish],S.freqs,S.noise/100*1.5,2000+L.reads);
+    L.reads++;if(rr.sig.key===M.cur.sig.key)L.matched++;
+  }
+  if(doDraw){L.lastDraw=now;drawDish(cr,t);}
+  if(now-L.lastStat>250){L.lastStat=now;renderLiveStat(now);}
+  $('prog-fill').style.width=(L.morph?100:Math.min(100,(now-L.lastRot)/L.interval*100))+'%';
+  L.raf=requestAnimationFrame(frame);
+}
+function setLive(on){
+  if(on===S.live)return;
+  S.live=on;
+  $('live-btn').setAttribute('aria-pressed',on);
+  $('live-label').textContent=on?'Stop live':'Go live';
+  $('live').hidden=!on;
+  ['f0','f1','f2','newdrive'].forEach(function(id){$(id).disabled=on;});
+  if(on){
+    S.mode='dish';
+    L.n=0;L.reads=0;L.matched=0;L.log=[];L.morph=null;L.lastRot=performance.now();L.lastChk=L.lastRot;
+    update();logEntry();
+    var kp=document.querySelector('[data-steps="2"]');
+    if(kp&&kp.scrollIntoView)kp.scrollIntoView({block:'nearest',behavior:reduced?'auto':'smooth'});
+    L.raf=requestAnimationFrame(frame);
+  }else{
+    cancelAnimationFrame(L.raf);L.morph=null;
+    update();
+  }
+}
+$('live-btn').addEventListener('click',function(){setLive(!S.live);});
+$('speed').addEventListener('input',function(e){L.interval=+e.target.value*1000;$('o-speed').textContent=e.target.value+' s';});
+
+var OBS={
+  all:'Everything is lit. Pick a thief to see what they can and cannot see. Orange boxes hold secrets, blue boxes are public, and the arrows are the steps.',
+  wire:'This thief sees only the tones and the locked message. To open the message they need the key, and the key comes from a pattern that never crosses the wire.',
+  soft:'This thief has a full copy of your code, so every step (the arrows) stays lit. But the pattern comes from the liquid in your dish, not from code, so the boxes that hold the secrets stay dark. The method can be public. Only the physical dish has to stay secret.',
+  dish:'This thief stands at the dish or reads the camera feed. The pattern gives away the shape, the shape gives away the key, and the key opens the message. That is why the dish and camera live in one sealed box and only the key ever leaves.'
+};
+function setObs(k){
+  $('diag').setAttribute('data-obs',k);
+  ['all','wire','soft','dish'].forEach(function(x){$('obs-'+x).setAttribute('aria-pressed',x===k);});
+  $('obs-text').textContent=OBS[k];
+}
+['all','wire','soft','dish'].forEach(function(x){$('obs-'+x).addEventListener('click',function(){setObs(x);});});
+$('to-real').addEventListener('click',function(){$('real').scrollIntoView({block:'start',behavior:reduced?'auto':'smooth'});});
+setObs('all');
+Array.prototype.forEach.call(document.querySelectorAll('[data-why]'),function(p){p.textContent=WHY[p.getAttribute('data-why')];});
+update();
+})();
+</script>
+
+</body></html>

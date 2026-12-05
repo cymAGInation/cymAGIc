@@ -1,0 +1,12 @@
+# Python 3.11. Versions are the ones the rig runs today.
+numpy>=2.4
+scipy>=1.17
+opencv-python>=4.13
+scikit-image>=0.26
+Pillow>=11.1
+matplotlib>=3.11
+gudhi>=3.13
+cripser>=0.0.35
+sounddevice>=0.5
+mido>=1.3
+python-rtmidi>=1.5

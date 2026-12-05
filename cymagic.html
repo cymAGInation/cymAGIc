@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cymAGIc — a dish that computes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@300;500;800&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&display=swap" rel="stylesheet">
+<style>
+:root{
+  --glass:#EEF2EF; --ink:#16215C; --liquid:#2437B8; --frog:#3E7D57;
+  --res:#C23A8F; --mist:#C9D3D6; --paper:#F7F9F7;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--glass);color:var(--ink);font-family:Literata,Georgia,serif;font-size:18px;line-height:1.65}
+a{color:var(--liquid)}
+:focus-visible{outline:3px solid var(--res);outline-offset:3px;border-radius:4px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+
+/* hero */
+header{padding:28px 0 0}
+.bar{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap}
+.mark{font-family:Unbounded,sans-serif;font-weight:800;font-size:20px;letter-spacing:-.02em}
+.mark span{font-weight:300}
+.bar nav a{font-family:Unbounded,sans-serif;font-size:13px;margin-left:22px;text-decoration:none;color:var(--ink)}
+.bar nav a:hover{color:var(--res)}
+
+.hero{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:48px;align-items:center;padding:40px 0 64px}
+.dishbox{position:relative;aspect-ratio:1;width:100%;max-width:620px;justify-self:center}
+#dish{width:100%;height:100%;border-radius:50%;display:block;
+  box-shadow:0 0 0 14px #DDE4E2,0 0 0 15px var(--mist),0 40px 80px -30px rgba(22,33,92,.55)}
+.betti{position:absolute;right:-6px;bottom:6%;background:var(--paper);border:1px solid var(--mist);
+  border-radius:14px;padding:10px 16px;font-family:Unbounded,sans-serif;font-size:13px;line-height:1.5}
+.betti b{font-size:26px;font-weight:500;display:inline-block;min-width:1.4em}
+
+h1{font-family:Unbounded,sans-serif;font-weight:800;font-size:clamp(44px,6.4vw,86px);line-height:.95;letter-spacing:-.04em}
+h1 .thin{font-weight:300;display:block;font-size:.42em;letter-spacing:-.01em;margin-top:18px;line-height:1.15}
+.lede{margin-top:22px;max-width:34ch}
+
+.controls{margin-top:28px;display:grid;gap:14px}
+.ctl label{display:flex;justify-content:space-between;font-family:Unbounded,sans-serif;font-size:12px}
+input[type=range]{width:100%;accent-color:var(--liquid)}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+button{font-family:Unbounded,sans-serif;font-size:13px;border:0;border-radius:999px;padding:12px 20px;cursor:pointer}
+.primary{background:var(--ink);color:var(--paper)}
+.primary[aria-pressed=true]{background:var(--res)}
+.ghost{background:transparent;border:1.5px solid var(--ink);color:var(--ink)}
+
+/* loop */
+section{padding:88px 0;border-top:1px solid var(--mist)}
+h2{font-family:Unbounded,sans-serif;font-weight:500;font-size:clamp(28px,3.4vw,42px);letter-spacing:-.03em;line-height:1.1;max-width:22ch}
+.loopgrid{display:grid;grid-template-columns:340px 1fr;gap:56px;margin-top:40px;align-items:start}
+.ring{position:relative;width:300px;height:300px}
+.ring svg{width:100%;height:100%}
+.step{position:absolute;transform:translate(-50%,-50%);font-family:Unbounded,sans-serif;font-size:12px;
+  background:var(--paper);border:1.5px solid var(--mist);border-radius:999px;padding:6px 12px;transition:background .25s,color .25s,border-color .25s}
+.step.on{background:var(--res);border-color:var(--res);color:#fff}
+.ringcenter{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font-family:Unbounded,sans-serif;font-size:12px;pointer-events:none}
+.ringcenter strong{display:block;font-size:30px;font-weight:500}
+.target{display:flex;gap:18px;flex-wrap:wrap;margin:18px 0 8px}
+.target label{font-family:Unbounded,sans-serif;font-size:12px;display:flex;gap:8px;align-items:center}
+.target input{width:64px;font:inherit;font-size:16px;padding:6px 8px;border:1.5px solid var(--mist);border-radius:8px;background:var(--paper);color:var(--ink)}
+#status{font-style:italic;min-height:1.6em;margin-top:6px}
+
+table{width:100%;border-collapse:collapse;margin-top:22px;font-size:15px}
+caption{text-align:left;font-family:Unbounded,sans-serif;font-size:13px;padding-bottom:10px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--mist)}
+th{font-family:Unbounded,sans-serif;font-weight:500;font-size:12px}
+td.empty{font-style:italic;color:#5a6390}
+tr.new td{animation:flash 1.2s ease-out}
+@keyframes flash{from{background:rgba(194,58,143,.22)}to{background:transparent}}
+
+/* thesis */
+.thesis{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:44px;counter-reset:t}
+.thesis div{padding:0 22px 0 0;border-left:2px solid var(--liquid);padding-left:18px}
+.thesis div::before{counter-increment:t;content:counter(t);font-family:Unbounded,sans-serif;font-weight:800;font-size:40px;color:var(--liquid);display:block;line-height:1;margin-bottom:12px}
+.thesis p{font-size:16.5px}
+
+.two{display:grid;grid-template-columns:1fr 1fr;gap:56px;margin-top:40px}
+.two h3{font-family:Unbounded,sans-serif;font-weight:500;font-size:17px;margin-bottom:10px}
+.two ul{list-style:none}
+.two li{padding:12px 0;border-bottom:1px solid var(--mist);font-size:16.5px}
+.two li em{color:var(--frog);font-style:normal;font-weight:600}
+
+.big{font-family:Unbounded,sans-serif;font-weight:300;font-size:clamp(26px,3.6vw,48px);letter-spacing:-.03em;line-height:1.15;max-width:24ch}
+footer{padding:48px 0 64px;border-top:1px solid var(--mist);font-size:15px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+
+@media (max-width:900px){
+  .hero,.loopgrid,.two{grid-template-columns:1fr}
+  .thesis{grid-template-columns:1fr 1fr;row-gap:36px}
+  .ring{margin:0 auto}
+  .betti{right:4px}
+}
+@media (max-width:520px){
+  body{font-size:17px}
+  .thesis{grid-template-columns:1fr}
+  .bar nav a{margin-left:0;margin-right:16px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<header class="wrap">
+  <div class="bar">
+    <div class="mark">cym<span>AGI</span>c</div>
+    <nav><a href="#loop">The loop</a><a href="#why">Why liquid</a><a href="#built">What's built</a><a href="https://galaxyfrog.org">GalaxyFrog</a></nav>
+  </div>
+
+  <div class="hero">
+    <div class="dishbox">
+      <canvas id="dish" width="560" height="560" aria-label="Simulated liquid dish showing a standing wave interference pattern"></canvas>
+      <div class="betti" aria-live="polite">β₀ <b id="b0">–</b> β₁ <b id="b1">–</b></div>
+    </div>
+    <div>
+      <h1>The dish computes.<span class="thin">Sound in. Geometry out. Topology as the answer.</span></h1>
+      <p class="lede">A physical liquid dish driven by sound solves wave interference in real time. cymAGIc learns which inputs make which patterns, reads the patterns as topology, and uses that topology as a result.</p>
+      <div class="controls">
+        <div class="ctl"><label for="freq">Drive frequency <span id="freqv"></span></label><input id="freq" type="range" min="20" max="120" step="0.1" value="58"></div>
+        <div class="ctl"><label for="amp">Amplitude <span id="ampv"></span></label><input id="amp" type="range" min="0.05" max="1" step="0.01" value="0.62"></div>
+        <div class="ctl"><label for="sym">Wave symmetry <span id="symv"></span></label><input id="sym" type="range" min="2" max="12" step="1" value="6"></div>
+        <div class="btns"><button class="ghost" id="shake">Perturb the dish</button><a href="#loop"><button class="primary" tabindex="-1">Watch it learn</button></a></div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section id="loop">
+  <div class="wrap">
+    <h2>Propose, drive, read, compare, iterate.</h2>
+    <div class="loopgrid">
+      <div class="ring" id="ring">
+        <svg viewBox="0 0 300 300" aria-hidden="true"><circle cx="150" cy="150" r="112" fill="none" stroke="#C9D3D6" stroke-width="2" stroke-dasharray="4 7"/></svg>
+        <div class="ringcenter"><div>iteration<strong id="iter">0</strong></div></div>
+      </div>
+      <div>
+        <p>Give the system a target shape. It proposes a drive, sends it into the dish, reads the pattern with persistent homology, compares the Betti numbers to the target, and adjusts. Every confirmed hit goes into the resonance codex as a (frequency, amplitude, topology) triplet.</p>
+        <div class="target">
+          <label>Target β₀ <input id="t0" type="number" min="1" max="60" value="7"></label>
+          <label>Target β₁ <input id="t1" type="number" min="0" max="60" value="1"></label>
+        </div>
+        <div class="btns"><button class="primary" id="run" aria-pressed="false">Start the loop</button><button class="ghost" id="clear">Clear codex</button></div>
+        <p id="status" aria-live="polite">Set a target and start the loop.</p>
+        <table>
+          <caption>Resonance codex (append-only)</caption>
+          <thead><tr><th>Frequency</th><th>Amplitude</th><th>Symmetry</th><th>β₀, β₁</th><th>Tries</th></tr></thead>
+          <tbody id="codex"><tr><td class="empty" colspan="5">No confirmed triplets yet.</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="why">
+  <div class="wrap">
+    <h2>Why a liquid instead of a chip.</h2>
+    <div class="thesis">
+      <div><p>All computing reduces to binary interference operations: AND, OR, XOR and their kin.</p></div>
+      <div><p>Silicon samples that state space one point at a time, walking through 18.4 quintillion possibilities in 64-bit space.</p></div>
+      <div><p>Cymatics resolves binary interference automatically. Waves meet, cancel, reinforce. The physics does the operation.</p></div>
+      <div><p>A liquid can instantiate the whole state space at once, opening a path to higher bit depths, faster than silicon.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="built">
+  <div class="wrap">
+    <h2>What's running on the bench.</h2>
+    <div class="two">
+      <div>
+        <h3>Working demos</h3>
+        <ul>
+          <li><em>Hello World</em> written through the dish.</li>
+          <li><em>NAND gate</em>, the universal logic primitive, from interference.</li>
+          <li><em>Self-tuning resonance controller</em> that hunts green-center balance on its own.</li>
+          <li><em>cymidi</em>, a recursive loop: camera, topology, MIDI, music, back into the dish.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>What makes it different</h3>
+        <ul>
+          <li>A resonant Faraday dish, not a turbulent bucket stirred by motors.</li>
+          <li>Persistent homology readout (β₀, β₁ via CubicalRipser), not raw pixels.</li>
+          <li>An addressable codex of confirmed triplets, not opaque trained weights.</li>
+          <li>A closed loop that proposes its own next drive, not an open one.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="big">When the system writes the code that drives its own next state, that's cymAGIc.</p>
+  </div>
+</section>
+
+<footer class="wrap">
+  <span>cymAGIc is a GalaxyFrog research project.</span>
+  <a href="https://galaxyfrog.org">galaxyfrog.org</a>
+</footer>
+
+<script>
+(() => {
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const cv = document.getElementById('dish'), cx = cv.getContext('2d');
+const N = 140; // simulation grid
+const off = document.createElement('canvas'); off.width = off.height = N;
+const ox = off.getContext('2d'); const img = ox.createImageData(N, N);
+const field = new Float32Array(N*N), mask = new Uint8Array(N*N);
+for (let j=0;j<N;j++) for (let i=0;i<N;i++){const x=(i+.5)/N*2-1,y=(j+.5)/N*2-1; mask[j*N+i]=x*x+y*y<0.97?1:0;}
+
+// drive state (current eases toward target)
+const S = {f:58,a:.62,s:6}, T = {...S};
+let phases = [], jitter = 0;
+function rephase(){ phases = Array.from({length:12},()=>Math.random()*Math.PI*2*jitter); }
+rephase();
+
+const $ = id => document.getElementById(id);
+const freq=$('freq'), amp=$('amp'), sym=$('sym');
+function syncLabels(){ $('freqv').textContent=(+freq.value).toFixed(1)+' Hz'; $('ampv').textContent=(+amp.value).toFixed(2); $('symv').textContent=sym.value+'-fold'; }
+[freq,amp,sym].forEach(el=>el.addEventListener('input',()=>{T.f=+freq.value;T.a=+amp.value;T.s=+sym.value;syncLabels();}));
+syncLabels();
+$('shake').onclick=()=>{jitter=1;rephase();setTimeout(()=>{jitter=.15;},900);};
+jitter=.15; rephase();
+
+// Faraday-style standing wave: superposition of s plane waves, subharmonic oscillation in time
+function compute(t){
+  const k = S.f*0.42, n = Math.round(S.s), w = Math.cos(t*0.0021*S.f/10);
+  const dirs=[]; for(let q=0;q<n;q++){const th=Math.PI*q/n; dirs.push([Math.cos(th)*k,Math.sin(th)*k,phases[q]||0]);}
+  for (let j=0;j<N;j++){ const y=(j+.5)/N*2-1;
+    for (let i=0;i<N;i++){ const p=j*N+i; if(!mask[p]){field[p]=0;continue;}
+      const x=(i+.5)/N*2-1; let v=0;
+      for(const d of dirs) v+=Math.cos(d[0]*x+d[1]*y+d[2]);
+      const r=Math.hypot(x,y);
+      field[p]=(v/n)*w*S.a*(1-0.35*r*r);
+    }}
+}
+
+function render(){
+  const d=img.data;
+  for(let p=0;p<N*N;p++){ const o=p*4;
+    if(!mask[p]){d[o+3]=0;continue;}
+    const v=field[p]; const c=Math.max(-1,Math.min(1,v*2.2));
+    const edge=Math.exp(-(v*v)/0.0009)*S.a; // nodal lines glow magenta
+    const hi=(c+1)/2;
+    d[o]  = 20+hi*200 + edge*170;
+    d[o+1]= 30+hi*205 - edge*20;
+    d[o+2]= 110+hi*135 + edge*60;
+    d[o+3]=255;
+  }
+  ox.putImageData(img,0,0);
+  cx.clearRect(0,0,cv.width,cv.height);
+  cx.imageSmoothingEnabled=true; cx.imageSmoothingQuality='high';
+  cx.save(); cx.beginPath(); cx.arc(cv.width/2,cv.height/2,cv.width/2,0,Math.PI*2); cx.clip();
+  cx.fillStyle='#16215C'; cx.fillRect(0,0,cv.width,cv.height);
+  cx.drawImage(off,0,0,cv.width,cv.height);
+  const g=cx.createRadialGradient(cv.width*.35,cv.height*.3,10,cv.width/2,cv.height/2,cv.width/2);
+  g.addColorStop(0,'rgba(255,255,255,.18)'); g.addColorStop(.6,'rgba(255,255,255,0)'); g.addColorStop(1,'rgba(22,33,92,.45)');
+  cx.fillStyle=g; cx.fillRect(0,0,cv.width,cv.height); cx.restore();
+}
+
+// Topology readout: threshold crests, β0 = crest components, β1 = enclosed troughs
+const lab=new Int32Array(N*N), stack=new Int32Array(N*N);
+function betti(){
+  const thr=0.28*S.a; const fg=new Uint8Array(N*N);
+  for(let p=0;p<N*N;p++) fg[p]=mask[p]&&Math.abs(field[p])>thr?1:0;
+  lab.fill(0); let b0=0;
+  const flood=(start,val,conn8,test)=>{let sp=0,touches=false;stack[sp++]=start;lab[start]=val;let size=0;
+    while(sp){const p=stack[--sp];size++;const i=p%N,j=(p/N)|0;
+      for(let dj=-1;dj<=1;dj++)for(let di=-1;di<=1;di++){ if(!di&&!dj)continue; if(!conn8&&di&&dj)continue;
+        const ni=i+di,nj=j+dj; if(ni<0||nj<0||ni>=N||nj>=N){touches=true;continue;}
+        const q=nj*N+ni; if(!mask[q]){touches=true;continue;}
+        if(!lab[q]&&test(q)){lab[q]=val;stack[sp++]=q;} }}
+    return {size,touches};};
+  for(let p=0;p<N*N;p++) if(fg[p]&&!lab[p]){ if(flood(p,1,false,q=>fg[q]).size>=6) b0++; }
+  let b1=0;
+  for(let p=0;p<N*N;p++) if(mask[p]&&!fg[p]&&!lab[p]){ const r=flood(p,2,true,q=>!fg[q]); if(!r.touches&&r.size>=4) b1++; }
+  return [b0,b1];
+}
+
+let last=[0,0], frame=0;
+function tick(t){
+  S.f+=(T.f-S.f)*.08; S.a+=(T.a-S.a)*.08; S.s=T.s;
+  compute(reduce?0:t); render();
+  if(frame++%8===0){ last=betti(); $('b0').textContent=last[0]; $('b1').textContent=last[1]; }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// the loop
+const stepsN=['propose','drive','read','compare','iterate'], ring=$('ring'), els=[];
+stepsN.forEach((s,i)=>{const a=-Math.PI/2+i*2*Math.PI/5; const e=document.createElement('div');
+  e.className='step'; e.textContent=s; e.style.left=(50+37.3*Math.cos(a))+'%'; e.style.top=(50+37.3*Math.sin(a))+'%';
+  ring.appendChild(e); els.push(e);});
+const light=i=>els.forEach((e,k)=>e.classList.toggle('on',k===i));
+const wait=ms=>new Promise(r=>setTimeout(r,reduce?Math.min(ms,120):ms));
+
+let running=false, iter=0, tries=0, best=null;
+const codex=[];
+function setDrive(f,a,s){T.f=f;T.a=a;T.s=s;freq.value=f;amp.value=a;sym.value=s;syncLabels();}
+function logCodex(f,a,s,b,n){
+  if(!codex.length) $('codex').innerHTML='';
+  codex.push(1); const tr=document.createElement('tr'); tr.className='new';
+  tr.innerHTML=`<td>${f.toFixed(1)} Hz</td><td>${a.toFixed(2)}</td><td>${s}-fold</td><td>${b[0]}, ${b[1]}</td><td>${n}</td>`;
+  $('codex').appendChild(tr);
+}
+async function loop(){
+  while(running){
+    const t0=+$('t0').value, t1=+$('t1').value;
+    light(0); $('status').textContent='Proposing a drive…';
+    let f,a,s;
+    if(best&&Math.random()<.75){ f=Math.min(120,Math.max(20,best.f+(Math.random()-.5)*14)); a=Math.min(1,Math.max(.2,best.a+(Math.random()-.5)*.3)); s=Math.min(12,Math.max(2,best.s+Math.round((Math.random()-.5)*2.4))); }
+    else { f=20+Math.random()*100; a=.3+Math.random()*.7; s=2+Math.floor(Math.random()*11); }
+    await wait(350); if(!running)break;
+    light(1); $('status').textContent=`Driving ${f.toFixed(1)} Hz at ${a.toFixed(2)}, ${s}-fold.`;
+    setDrive(f,a,s); jitter=.15; rephase(); await wait(1100); if(!running)break;
+    light(2); $('status').textContent='Reading topology…'; await wait(350);
+    const b=betti(); if(!running)break;
+    light(3); const dist=Math.abs(b[0]-t0)+Math.abs(b[1]-t1);
+    $('status').textContent=`Read β₀ ${b[0]}, β₁ ${b[1]}. Distance to target: ${dist}.`;
+    tries++; iter++; $('iter').textContent=iter;
+    if(!best||dist<best.d) best={f,a,s,d:dist};
+    await wait(600); if(!running)break;
+    light(4);
+    if(dist===0){ logCodex(f,a,s,b,tries); $('status').textContent=`Found it in ${tries} tries. Triplet written to the codex. Searching again from here.`; tries=0; best={...best,d:Infinity}; await wait(1400); }
+    else { await wait(300); }
+  }
+  light(-1);
+}
+$('run').onclick=()=>{running=!running; $('run').setAttribute('aria-pressed',running); $('run').textContent=running?'Pause the loop':'Start the loop';
+  if(running){ best=null; tries=0; loop(); } else $('status').textContent='Paused. The dish holds its last drive.';};
+['t0','t1'].forEach(id=>$(id).addEventListener('change',()=>{best=null;tries=0;}));
+$('clear').onclick=()=>{codex.length=0;$('codex').innerHTML='<tr><td class="empty" colspan="5">No confirmed triplets yet.</td></tr>';};
+})();
+</script>
+</body>
+</html>
