@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cymagic · The feedback loop</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1119;--panel:#121c29;--ink:#edf5fc;--muted:#adbdd0;--line:#27384c;--blue:#78dcf2;--amber:#ffc181}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1020px;margin:auto;padding:clamp(24px,6vw,76px) clamp(16px,4vw,40px)}
+h1{font-size:clamp(36px,7vw,70px);letter-spacing:-.055em;line-height:1.02;margin:0}
+header p{color:var(--muted);margin:12px 0 30px}
+.layout{display:grid;grid-template-columns:1.13fr 1fr;gap:16px}
+figure,ol{margin:0;border:1px solid var(--line);border-radius:18px;background:var(--panel);padding:16px}
+figure{display:grid;align-content:start;gap:12px}
+canvas{display:block;width:100%;aspect-ratio:1;background:#0a1522;border-radius:11px}
+figcaption{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--muted);font-variant-numeric:tabular-nums}
+#tone{color:var(--blue)}
+ol{list-style:none;display:grid;align-content:space-between;gap:8px}
+li{padding:12px;border:1px solid transparent;border-radius:11px;display:grid;gap:3px}
+li[aria-current="step"]{border-color:var(--blue);background:#152a3a}
+li:last-child[aria-current="step"]{border-color:var(--amber)}
+li span{color:var(--muted);font-size:14px}
+.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:18px 0 10px}
+button{font:inherit;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 13px;cursor:pointer}
+button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#play{color:var(--blue)}
+#trial{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+#decision{margin:0;min-height:3em;color:var(--amber)}
+footer{font-size:13px;color:var(--muted);margin-top:14px}
+@media(max-width:660px){.layout{grid-template-columns:1fr}figure{max-width:440px;width:100%;justify-self:center}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>How the dish teaches the AI</h1>
+<p>Find a tuning for a musical phrase that makes a ring pattern the camera can recognize twice.</p>
+</header>
+<div class="layout">
+<figure>
+<canvas id="dish" width="320" height="320" role="img" aria-label="Illustrated water surface in a round dish"></canvas>
+<figcaption><span id="tone"></span><span id="camera"></span></figcaption>
+</figure>
+<ol aria-label="Feedback loop">
+<li><strong>AI retunes the music</strong><span id="choose"></span></li>
+<li><strong>Speaker plays the phrase</strong><span>The dish responds to the frequencies in the retuned music.</span></li>
+<li><strong>Camera observes the surface</strong><span id="observe"></span></li>
+<li><strong>AI updates its next move</strong><span id="update"></span></li>
+</ol>
+</div>
+<div class="controls">
+<button id="play" type="button">Pause</button>
+<button id="step" type="button">Next step</button>
+<button id="reset" type="button">Restart</button>
+<button id="music" type="button" aria-pressed="false">Music off</button>
+<span id="trial"></span>
+</div>
+<p id="decision"></p>
+<footer>The page plays a synthesized phrase. The water response and frequencies are illustrative. A real run would record what that phrase does in your dish.</footer>
+</main>
+<script>
+const get=id=>document.getElementById(id);
+const trials=[
+  {hz:54, rings:false, seen:"The camera sees irregular ripples.", next:"No stable rings. Try a higher frequency."},
+  {hz:60, rings:true, seen:"The camera sees a clear ring pattern.", next:"Rings detected. Repeat the same tone to check."},
+  {hz:60, rings:true, seen:"The same rings appear again.", next:"The ring pattern repeated. Save 60 Hz as a candidate signal."}
+];
+const stages=document.querySelectorAll("li");
+const canvas=get("dish"), ctx=canvas.getContext("2d");
+const tile=document.createElement("canvas");
+tile.width=tile.height=128;
+const surface=tile.getContext("2d"), pixels=surface.createImageData(128,128);
+const points=Array.from({length:128*128},(_,i)=>{
+  const x=(i%128-63.5)/59,y=(Math.floor(i/128)-63.5)/59;
+  return {x,y,r:Math.hypot(x,y)};
+});
+const interval=2300;
+const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)").matches;
+let frame=0, elapsed=0, previous=null, playing=!reducedMotion, request=null;
+let audio=null, phrase=null, musicEnabled=false;
+
+function syncMusic(){
+  if(phrase){
+    try{phrase.stop();}catch(error){if(error.name!=="InvalidStateError")throw error;}
+    phrase=null;
+  }
+  const stage=frame%4;
+  if(!musicEnabled||!audio||stage===0||stage===3)return;
+  const hz=trials[Math.floor(frame/4)].hz;
+  const rate=audio.sampleRate, length=Math.round(interval*2*rate/1000);
+  const buffer=audio.createBuffer(1,length,rate), samples=buffer.getChannelData(0);
+  const noteSeconds=.38, intervals=[0,7,12,7,3,7];
+  const rootPhase=2*Math.PI*hz/rate;
+  for(let i=0;i<length;i++){
+    const time=i/rate, noteTime=time%noteSeconds;
+    const semitones=intervals[Math.floor(time/noteSeconds)%intervals.length];
+    const notePhase=2*Math.PI*noteTime*hz*4*2**(semitones/12);
+    const envelope=Math.min(1,noteTime/.025,(noteSeconds-noteTime)/.06)*Math.exp(-3*noteTime);
+    const fade=Math.min(1,time/.03,(length-i)/rate/.04);
+    samples[i]=fade*(.11*Math.sin(i*rootPhase)+envelope*(.18*Math.sin(notePhase)+.05*Math.sin(2*notePhase)));
+  }
+  phrase=audio.createBufferSource();
+  phrase.buffer=buffer;
+  phrase.connect(audio.destination);
+  const offset=Math.min(length/rate-.01,((stage-1)*interval+(playing?elapsed:0))/1000);
+  phrase.start(0,offset,playing?length/rate-offset:1.1);
+}
+
+function update(){
+  const index=Math.floor(frame/4), stage=frame%4, trial=trials[index];
+  stages.forEach((item,i)=>{
+    if(i===stage)item.setAttribute("aria-current","step");
+    else item.removeAttribute("aria-current");
+  });
+  get("choose").textContent=index===2?"Replay the same tuning to test the result.":"Set the phrase’s bass to "+trial.hz+" Hz. The melody shifts with it.";
+  get("tone").textContent=(stage===0?"Selected ":"Driving at ")+trial.hz+" Hz";
+  get("camera").textContent=stage===2?"Camera sampling":stage===3?"Observation logged":"";
+  get("observe").textContent=stage>=2?trial.seen:"Watch how the pattern develops.";
+  get("update").textContent=stage===3?trial.next:"Use the observation to choose the next trial.";
+  get("trial").textContent="Trial "+(index+1)+" of "+trials.length;
+  get("decision").textContent=stage===3?trial.next:"";
+  get("play").textContent=playing?"Pause":frame===11&&elapsed>=interval?"Replay":"Play";
+  get("step").disabled=frame===11;
+}
+function paint(){
+  const stage=frame%4, trial=trials[Math.floor(frame/4)];
+  const phase=reducedMotion?1:elapsed/410;
+  const strength=stage===0?0:stage===1?Math.min(1,elapsed/800):1;
+  const data=pixels.data;
+  for(let i=0;i<points.length;i++){
+    const {x,y,r}=points[i];
+    const band=trial.rings
+      ?Math.cos(r*24)*(.76+.24*Math.cos(phase))
+      :.47*Math.sin(22*x+11*y+phase)+.38*Math.cos(26*y-8*x+phase*1.6);
+    const light=17+(1-r)*16+strength*(12+34*band*band);
+    const offset=i*4;
+    data[offset]=r<1?light*.55:10;
+    data[offset+1]=r<1?light*1.44:21;
+    data[offset+2]=r<1?light*1.78:34;
+    data[offset+3]=255;
+  }
+  surface.putImageData(pixels,0,0);
+  ctx.drawImage(tile,0,0,320,320);
+  ctx.strokeStyle="#78dcf269";
+  ctx.lineWidth=2;
+  ctx.beginPath();ctx.arc(160,160,148,0,2*Math.PI);ctx.stroke();
+  if(stage===2){
+    ctx.strokeStyle="#ffc181";
+    for(const x of [31,289])for(const y of [31,289]){
+      ctx.beginPath();
+      ctx.moveTo(x,y+(y<160?20:-20));ctx.lineTo(x,y);ctx.lineTo(x+(x<160?20:-20),y);ctx.stroke();
+    }
+  }
+}
+function schedule(){
+  if(playing&&request===null)request=requestAnimationFrame(tick);
+}
+function tick(now){
+  request=null;
+  if(!playing)return;
+  if(previous!==null)elapsed+=Math.min(100,now-previous);
+  previous=now;
+  if(elapsed>=interval){
+    if(frame===11)playing=false;
+    else{frame++;elapsed=0;}
+    update();
+    if(frame%4!==2)syncMusic();
+  }
+  paint();schedule();
+}
+function jump(next){
+  if(request!==null)cancelAnimationFrame(request);
+  request=null;frame=next;elapsed=playing?0:interval/2;previous=null;
+  update();paint();syncMusic();schedule();
+}
+get("play").addEventListener("click",()=>{
+  playing=!playing;
+  if(playing&&frame===11&&elapsed>=interval){jump(0);return;}
+  previous=null;update();
+  if(playing)syncMusic();
+  else if(phrase){phrase.stop();phrase=null;}
+  schedule();
+});
+get("music").addEventListener("click",async()=>{
+  if(!musicEnabled){
+    const Audio=window.AudioContext||window.webkitAudioContext;
+    if(!Audio){get("music").textContent="Audio unavailable";get("music").disabled=true;return;}
+    audio??=new Audio();
+    await audio.resume();
+  }
+  musicEnabled=!musicEnabled;
+  get("music").setAttribute("aria-pressed",String(musicEnabled));
+  get("music").textContent=musicEnabled?"Music on":"Music off";
+  syncMusic();
+});
+get("step").addEventListener("click",()=>{playing=false;jump(Math.min(11,frame+1));});
+get("reset").addEventListener("click",()=>{playing=!reducedMotion;jump(0);});
+jump(0);
+</script>
+</body>
+</html>
