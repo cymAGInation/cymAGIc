@@ -549,6 +549,46 @@ class LiveFit:
                 keep.append(p)
         return np.array(keep, float).reshape(-1, 4)
 
+    # How much of the water the pattern fills (2026-12-08): the share of the
+    # water, inside the lamp's ring where daisies are looked for, that lies
+    # within half a Faraday wavelength of a daisy (the pattern's own reach at
+    # this frequency). On 12-08's snapshots it read 0.04 for a lone centre
+    # sunburst, 0.28 for a half-formed 75 Hz centre cluster and 0.79 for a
+    # full 30 Hz pattern, as Jeff judged them; the Faraday energy had read
+    # those 0.48, 1.00 and 0.65. The finder uses it as the definition.
+    # (time, drive Hz, share) of the last look, or None. The share is the
+    # mean of the last COVER_LOOKS looks at this frequency within COVER_S:
+    # one look catches some daisies and misses others (at one drive on 12-08
+    # it went 0.82, 0.77, 0.69, 0.61, 0.78, 0.53, 0.72), and Jeff saw the bar
+    # jump.
+    cover = None
+    COVER_LOOKS = 5
+    COVER_S = 12.0
+    _cover_hist = None
+
+    def _cover(self, D, hz):
+        R = self.radius_mm
+        lam = self._fwave_mm(hz)
+        n = 120
+        if getattr(self, "_cover_grid", None) is None or self._cover_grid[0] != (n, R):
+            ys, xs = np.mgrid[:n, :n].astype(np.float32)
+            x = (xs - (n - 1) / 2.0) / (n / 2.0) * R
+            y = (ys - (n - 1) / 2.0) / (n / 2.0) * R
+            inside = np.hypot(x, y) < self.DAISY_R * R
+            self._cover_grid = ((n, R), x[inside], y[inside])
+        _, x, y = self._cover_grid
+        if len(D) == 0 or x.size == 0:
+            return 0.0
+        near = np.zeros(x.shape, bool)
+        for d in D:
+            near |= np.hypot(x - d[1], y - d[2]) < lam / 2.0
+        return float(near.mean())
+
+    def _fwave_mm(self, hz):
+        """The Faraday wavelength (mm) at this drive: the wave at half its frequency."""
+        import faraday
+        return faraday.faraday_mm(float(hz), getattr(self, "depth_mm", 5.0))
+
     def _pool_daisies(self, t):
         """The recent looks' daisies merged: [(weight, x, y, disc radius)].
         A standing wave's level point is seen again and again in one place;
@@ -679,6 +719,10 @@ class LiveFit:
             self._daisy_reads = []
         self._daisy_reads.append((t, self._daisies(g)))
         Dz = self._pool_daisies(t)
+        hist = [x for x in (self._cover_hist or []) if x[1] == float(hz) and t - x[0] <= self.COVER_S]
+        hist = (hist + [(t, float(hz), self._cover(Dz, hz))])[-self.COVER_LOOKS:]
+        self._cover_hist = hist
+        self.cover = (t, float(hz), float(np.mean([x[2] for x in hist])))
         out = {"daisies": Dz, "t": t, "locked": False, "b": None}
         if self.lamp is None:
             return out
@@ -1419,6 +1463,15 @@ class LiveFit:
         g = np.asarray(crop, dtype=np.float32)
         if g.ndim == 3:
             g = cv2.cvtColor(g, cv2.COLOR_BGR2GRAY)
+        # The definition holds its last value between looks (and while music
+        # plays): the finder fell back to another reading whenever this one
+        # was a few seconds old, the two disagreed (0.05 against 1.00 on
+        # 12-08) and the bar flipped. With the tone off the water is flat: 0.
+        if self.cover is not None:
+            if amplitude <= 0 and not mixed:
+                self.cover = (t, float(drive_hz), 0.0)
+            elif abs(self.cover[1] - float(drive_hz)) < 1e-6:
+                self.cover = (t, self.cover[1], self.cover[2])
         if amplitude <= 0 and not mixed:
             if self._off_since is None:
                 self._off_since = t

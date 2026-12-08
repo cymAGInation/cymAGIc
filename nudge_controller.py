@@ -2716,6 +2716,9 @@ class NeuralNudger(NudgeController):
             stillness = min(stillness, self._last_flow[2])
         return definition, stillness
 
+    DEF_GLIDE_S = 2.0
+    _fglide = None          # (time, value): where the definition has glided to
+
     def _definition(self, resp):
         """Is there a pattern? The score alone cannot say: it multiplies in how
         much the pattern fluctuates, so a still pattern loses definition for
@@ -2732,7 +2735,16 @@ class NeuralNudger(NudgeController):
         # estimate, kept for when the reading is missing (no silent dish yet).
         phys = getattr(self, "faraday", None)
         if phys is not None:
-            return max(0.0, min(1.0, float(phys)))
+            # It glides to each new reading over about DEF_GLIDE_S, by the
+            # clock, however often it is asked: the definition from the
+            # camera's daisies (2026-12-08) arrives once a look, every 2-3 s,
+            # and the bar stepped where the older reading had moved smoothly.
+            x = max(0.0, min(1.0, float(phys)))
+            now = time.monotonic()
+            g = self._fglide
+            v = x if g is None else g[1] + (1.0 - math.exp(-max(0.0, now - g[0]) / self.DEF_GLIDE_S)) * (x - g[1])
+            self._fglide = (now, v)
+            return v
         base = self._baseline_score or 0.0
         definition = max(0.0, min(1.0, (float(resp) - base) / (0.25 * self.scale)))
         n, silent = self.pattern_features, self.silent_features
@@ -2981,6 +2993,32 @@ class NeuralNudger(NudgeController):
         e = getattr(self, "_edge", None)
         return e is not None and e[0] == self.freq and abs(self.current_amp - e[1]) < 1e-9
 
+    # The standing check needs repeated evidence (2026-12-08). One answer's
+    # standing reading flickers (0.40, 0.58, 0.55, 0.47, 0.45 at one 45 Hz
+    # drive on 12-08, motion 2-3%, a full still pattern), and acting on each
+    # low one stepped the drive down 1% at a time until the pattern died at
+    # 0.1065. Now it counts only after CHURN_RUN answers running at the same
+    # drive all say the formed pattern is not standing.
+    CHURN_RUN = 3
+    _churn_run = None      # ((freq, amp), answers running, last reading)
+
+    def _churn_steady(self, definition):
+        """_churn, once per answer, counted only when it has said so for
+        CHURN_RUN answers running at this drive."""
+        raw = self._churn(definition)
+        key = (self.freq, round(float(self.current_amp), 6))
+        run = self._churn_run
+        n = (run[1] + 1 if (run is not None and run[0] == key) else 1) if raw > 0 else 0
+        self._churn_run = (key, n, raw)
+        return raw if n >= self.CHURN_RUN else 0.0
+
+    def _churn_now(self):
+        """This answer's verdict from _churn_steady (0 if it has not run here)."""
+        run = self._churn_run
+        if run is None or run[0] != (self.freq, round(float(self.current_amp), 6)):
+            return 0.0
+        return run[2] if run[1] >= self.CHURN_RUN else 0.0
+
     def _churn(self, definition):
         """How far a FORMED pattern falls short of standing, 0..1; 0 when it
         stands, when there is no pattern, or when there is no reading.
@@ -3139,6 +3177,22 @@ class NeuralNudger(NudgeController):
             if abs(self.current_amp - r["to"]) > 1e-9 or not moving:
                 self._return = None                # moved by something else, or settled
                 return None
+            # The picture has stopped moving: that IS settled. Waiting for the
+            # motion to keep falling below the still line read a still pattern
+            # as "a moving pattern holds" and let the water go flat (45 Hz,
+            # 12-08: motion 10% -> 2% -> 3% at 0.0881 and at 0.1048, both
+            # times dropped while the pattern was forming). What stays is the
+            # standing check, which now needs repeated evidence of its own.
+            # Settled only if the pattern is still there: back at 0.1065 on
+            # 12-08 the water went still with its pattern gone (definition
+            # 0.2, the overshoot had swept it away), and holding there just
+            # bounced to the moving drive above and back, 12 times. A still
+            # drive whose pattern died is the case the way down is for.
+            # Otherwise the way it was: wait while the motion falls, else let
+            # the water go flat and grow the pattern again from below.
+            if mx <= self.STILL_X and definition >= self._formed_mark():
+                self._return = None
+                return r["to"], f"settled at {r['to']:.4f}: motion {mx:.0%}, still, pattern there; holding"
             low = min(r["lows"]) if r["lows"] else math.inf
             r["lows"].append(mx)
             # Where is it heading? Motion that dies away falls by a steady
@@ -3202,7 +3256,7 @@ class NeuralNudger(NudgeController):
         # Image motion decides. The flow verdict flickers from answer to answer
         # (67 Hz: stillness 0.4-1.0 at 5-7% motion) and alone it kept pushing
         # a formed pattern down off its threshold. It still has to pass to lock.
-        churn = self._churn(definition)
+        churn = self._churn_steady(definition)
         moving = self._last_motion_x > self.STILL_X or churn > 0.0
         # A step up kicks the score for a while: on 75 Hz, flat water read 0.10
         # to 0.20 after each 6% step, in proportion to the step, and fell away
@@ -3413,7 +3467,7 @@ class NeuralNudger(NudgeController):
                 and teach[1] >= 0.9
                 and getattr(self, "_last_motion_x", None) is not None
                 and self._last_motion_x <= self.STILL_X
-                and self._churn(teach[0]) == 0.0)
+                and self._churn_now() == 0.0)
         if lock is None:
             if not good or self.current_amp <= 0:
                 return False
@@ -3437,7 +3491,7 @@ class NeuralNudger(NudgeController):
             # just doesn't count: the score is noisy and full was already seen here.
             if not lock["locked"] and (self._last_motion_x is None
                                        or self._last_motion_x > self.STILL_X
-                                       or self._churn(teach[0]) > 0.0):
+                                       or self._churn_now() > 0.0):
                 self._fixed_lock = None
                 return False
             if lock["bad_since"] is None:

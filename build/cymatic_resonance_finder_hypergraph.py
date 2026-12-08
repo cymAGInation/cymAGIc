@@ -314,6 +314,18 @@ class SineDriver:
         except Exception:
             return default
 
+    # The tone plays from its OWN process (audio_pump.py), fed this far ahead.
+    # Made in here, a callback that waited on Python's lock while the finder
+    # ran topology, OpenCV or the vision missed its deadline: CoreAudio logged
+    # "Audio IO Overload ... client timeout", heard as a pop every ~10-60 s,
+    # growing with the run (2026-12-07: 255 in an hour), and the underrun
+    # counter here never saw one. Now the same callback runs on a feeder
+    # thread, LEAD_S ahead, and a hold-up shorter than that cannot reach the
+    # speaker. Every move lands LEAD_S later, which the water, settling over
+    # seconds, does not notice.
+    LEAD_S = 0.5
+    PUMP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "audio_pump.py")
+
     def start(self):
         if not HAVE_AUDIO:
             print("[SineDriver] No audio -- running in silent mode")
@@ -324,6 +336,14 @@ class SineDriver:
                                      else sd.default.device[1])["name"])
         except Exception:
             name = "default"
+        err = self._start_pump(None if idx is None else name)
+        if err is None:
+            print(f"[SineDriver] Started: {self.freq:.1f} Hz -> '{name}' "
+                  f"@ {self.samplerate} Hz, block {self.blocksize} "
+                  f"({self.blocksize / self.samplerate * 1000:.0f} ms), in its own process "
+                  f"{self.LEAD_S:g} s ahead, so the finder's work cannot make it pop")
+            return
+        print(f"[SineDriver] own audio process unavailable ({err}); playing from this process")
         self._stream = sd.OutputStream(
             samplerate=self.samplerate, channels=1, dtype="float32",
             callback=self._callback, blocksize=self.blocksize, device=idx)
@@ -332,7 +352,93 @@ class SineDriver:
               f"@ {self.samplerate} Hz, block {self.blocksize} "
               f"({self.blocksize / self.samplerate * 1000:.0f} ms)")
 
+    def _start_pump(self, name):
+        """Start audio_pump.py on `name` (None = system default) and the
+        feeder that keeps it LEAD_S ahead. Returns None, or why not."""
+        import subprocess
+        if not os.path.exists(self.PUMP):
+            return f"{self.PUMP} missing"
+        cmd = [sys.executable, self.PUMP, "--rate", str(self.samplerate), "--block", str(self.blocksize)]
+        if name:
+            cmd += ["--device", name]
+        try:
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+        except Exception as e:
+            return str(e)
+        line = b""
+        t_end = time.time() + 15.0
+        while time.time() < t_end:            # it imports numpy + sounddevice first
+            line = p.stdout.readline()
+            if line.strip() == b"ready" or not line:
+                break
+        if line.strip() != b"ready":
+            try:
+                p.kill()
+            except Exception:
+                pass
+            return "it did not start"
+        self._pump, self._pump_played, self._pump_sent = p, 0, 0
+        self._pump_starved = self._pump_status = 0
+        self._pump_on = True
+
+        def listen():
+            for raw in p.stdout:
+                parts = raw.split()
+                if len(parts) == 3:
+                    try:
+                        self._pump_played, starved, status = (int(x) for x in parts)
+                    except ValueError:
+                        continue
+                    if starved > self._pump_starved:
+                        self.glitches += starved - self._pump_starved
+                        now = time.time()
+                        if now - self._last_glitch_msg > 5.0:
+                            self._last_glitch_msg = now
+                            print(f"[SineDriver] the audio process ran dry ({self.glitches} total): "
+                                  f"the finder fell more than {self.LEAD_S:g} s behind")
+                    self._pump_starved, self._pump_status = starved, status
+
+        def feed():
+            buf = np.zeros((self.blocksize, 1), dtype=np.float32)
+            ahead = int(self.LEAD_S * self.samplerate)
+            primed = False
+            while self._pump_on:
+                lead = self._pump_sent - self._pump_played
+                if primed:                      # how close the finder came to starving it
+                    m = lead / self.samplerate
+                    if self._margin_min is None or m < self._margin_min:
+                        self._margin_min = m
+                if lead >= ahead:
+                    primed = True
+                    time.sleep(0.01)
+                    continue
+                self._callback(buf, self.blocksize, None, None)
+                data = memoryview(buf[:, 0].tobytes())
+                try:
+                    while data:                 # a pipe may take part of it
+                        n = p.stdin.write(data)
+                        data = data[n or 0:]
+                except Exception:
+                    break
+                self._pump_sent += self.blocksize
+
+        threading.Thread(target=listen, name="audio-pump-listen", daemon=True).start()
+        threading.Thread(target=feed, name="audio-pump-feed", daemon=True).start()
+        return None
+
     def stop(self):
+        p = getattr(self, "_pump", None)
+        if p is not None:
+            self._pump_on = False
+            try:
+                p.stdin.close()
+                p.wait(timeout=3.0)
+            except Exception:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+            self._pump = None
         if self._stream:
             self._stream.stop()
             self._stream.close()
@@ -9482,8 +9588,10 @@ def run(args):
     # "dish_mm"), replaced as soon as this session's pattern has measured it
     # at two frequencies. 40 mm only on a first run.
     dish_mm0 = float(getattr(args, "dish_mm", None) or load_prefs().get("dish_mm") or 40.0)
-    physics = FaradayReader(dish_mm=dish_mm0,
-                            depth_mm=float(getattr(args, "depth_mm", None) or 5.0))
+    # Live, like the modes: saving faraday.py moves this onto the new code
+    # without a restart, keeping the silent dish and what it has learned.
+    physics = live.Live(lambda: FaradayReader(dish_mm=dish_mm0,
+                                              depth_mm=float(getattr(args, "depth_mm", None) or 5.0)))
     # The mode analysis (modes.py): which solutions of the wave equation the
     # dish allows at this frequency (Bessel modes whose wavenumber sits at the
     # Faraday wavenumber), and which of them the picture carries the
@@ -10558,7 +10666,9 @@ def run(args):
                               f"strength {_dv[2]:.3f}  ({_dv[3]} frames)")
                     _ph = physics.latest
                     if _ph is not None:
-                        print(f"  [FARADAY] {controller_freq:.1f}Hz amp={amp:.4f}  definition {_ph['definition']:.2f}  "
+                        _cv = getattr(vision, "cover", None)
+                        print(f"  [FARADAY] {controller_freq:.1f}Hz amp={amp:.4f}  "
+                              f"cover {'-' if _cv is None else format(_cv[2], '.2f')}  definition {_ph['definition']:.2f}  "
                               f"faraday {_ph['faraday']:.1f}x  edge {_ph['edge']:.1f}x  "
                               f"bands {'-' if _ph['peak_mm'] is None else format(_ph['peak_mm'], '.1f')}mm "
                               f"(Faraday {_ph['faraday_mm'] / 2:.1f} edge {_ph['edge_mm'] / 2:.1f})  "
@@ -10718,8 +10828,19 @@ def run(args):
                     # The divergence view's standing reading, for the carrier
                     # and the lock: a formed pattern that does not stand is
                     # moving, whatever the frame motion says.
-                    controller.faraday = (physics.latest["definition"]
-                                          if physics.latest is not None else None)
+                    # Definition = how much of the water the pattern fills,
+                    # from the vision's daisies (live_fit.LiveFit.cover): it
+                    # read Jeff's pictures as he did on 12-08, where the
+                    # Faraday energy did not. The energy reading stands in
+                    # while the vision has no fresh look at this frequency
+                    # (it does not read while music plays).
+                    _cov = getattr(vision, "cover", None)
+                    if (_cov is not None and abs(_cov[1] - float(driver.freq)) < 0.05
+                            and time.monotonic() - _cov[0] < 8.0):
+                        controller.faraday = float(_cov[2])
+                    else:
+                        controller.faraday = (physics.latest["definition"]
+                                              if physics.latest is not None else None)
                     controller.flow_strength = (_div_reading.now[2] if _div_reading is not None
                                                 and _div_reading.now is not None else None)
                     controller.standing = (_div_reading.now[1] if _div_reading is not None

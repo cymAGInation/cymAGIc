@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "nudge_controller.py"
 tree = ast.parse(SRC.read_text())
 cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NeuralNudger")
-WANT = ("_local_carrier_step", "_keep_fixed_pattern", "_churn", "_formed_mark", "_at_edge",
+WANT = ("_local_carrier_step", "_keep_fixed_pattern", "_churn", "_churn_steady", "_churn_now", "_formed_mark", "_at_edge",
         "_return_to_still", "_note_still", "_count", "tally_text")
 methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in WANT]
 consts = [n for n in cls.body if isinstance(n, ast.Assign)]

@@ -45,6 +45,14 @@ h1{font:800 clamp(36px,7vw,56px)/1 var(--display);margin:6px 0 10px}
 canvas{display:block;width:100%;background:var(--plot-bg);border-radius:6px}
 #wave{height:80px}
 #spec{height:190px}
+#outputWave{height:100px}
+#spectralView{height:clamp(190px,32vw,280px)}
+.view-control{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.plot-step{margin:0;display:grid;gap:6px}
+.plot-step figcaption{display:grid;gap:3px;font-size:13px;color:var(--muted)}
+.plot-step b{font-size:14px;color:var(--ink)}
+.pitch-control{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14px}
+.pitch-control input{width:9em;font:inherit;color:var(--ink);background:var(--plot-bg);border:1px solid var(--line);border-radius:6px;padding:6px}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .mode{border:1.5px solid var(--line);border-radius:10px;padding:14px;text-align:left;background:transparent;color:var(--ink);cursor:pointer;display:flex;flex-direction:column;gap:4px;font:inherit}
 .mode b{font:600 17px var(--display)}
@@ -78,16 +86,34 @@ footer{color:var(--muted);font-size:12.5px}
     <span>WAV, MP3, M4A, OGG or FLAC</span>
   </label>
   <div class="srcline"><b id="srcname">Example: synthetic dog bark</b><button class="link" id="exampleBtn" type="button">Use example bark</button></div>
-  <canvas id="wave" aria-label="Waveform of the source clip"></canvas>
-  <canvas id="spec" aria-label="Whole-clip average spectrum"></canvas>
+  <figure class="plot-step">
+    <figcaption><b>Source waveform</b><span>Shaded sections contribute to the average.</span></figcaption>
+    <canvas id="wave" role="img" aria-label="Waveform of the source clip"></canvas>
+  </figure>
+  <figure class="plot-step">
+    <figcaption><b>Average spectrum</b><span>The dashed line marks the strongest detected frequency.</span></figcaption>
+    <canvas id="spec" role="img" aria-label="Whole-clip average spectrum"></canvas>
+  </figure>
 </div>
 
 <div class="panel">
   <div class="modes" role="group" aria-label="Output">
-    <button class="mode" id="modePure" type="button" aria-pressed="true"><b>Pure tone</b><span>One sine at the sound's strongest frequency.</span></button>
-    <button class="mode" id="modeWhole" type="button" aria-pressed="false"><b>Whole sound</b><span>The full average, with the original woven through it at every time scale.</span></button>
+    <button class="mode" id="modeWhole" type="button" aria-pressed="true"><b>Whole sound</b><span>Retune the recording’s spectrum and texture together.</span></button>
+    <button class="mode" id="modePure" type="button" aria-pressed="false"><b>Pure tone</b><span>One sine at the playback frequency.</span></button>
   </div>
-  <div class="readout"><span class="hz" id="hz">–</span><span class="note" id="note"></span></div>
+  <div class="readout"><span>Detected frequency</span><span class="hz" id="hz">–</span><span class="note" id="note"></span></div>
+  <label class="pitch-control" id="pitchControl">Playback frequency (Hz)
+    <input id="targetHz" type="number" min="1" step="any" placeholder="Use detected">
+  </label>
+  <figure class="plot-step" id="spectralFigure">
+    <figcaption><b>Sound to tone in 3D</b><span>Frequency runs left to right on a logarithmic scale. Time runs into the view. Height shows level relative to each plot’s peak.</span></figcaption>
+    <canvas id="spectralView" role="img" aria-label="3D comparison of the recording and generated tone"></canvas>
+    <label class="view-control">Rotate view <input id="viewAngle" type="range" min="-45" max="45" value="26"></label>
+  </figure>
+  <figure class="plot-step">
+    <figcaption><b>Output waveform</b><span id="outputCaption"></span></figcaption>
+    <canvas id="outputWave" role="img" aria-label="Generated output waveform"></canvas>
+  </figure>
   <div class="actions">
     <button class="btn primary" id="playBtn" type="button" disabled>Play</button>
     <button class="btn" id="dlBtn" type="button" disabled>Download WAV</button>
@@ -104,7 +130,10 @@ footer{color:var(--muted);font-size:12.5px}
 const $=id=>document.getElementById(id);
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const DUR=30, N=8192;
-const S={x:null,sr:44100,name:"",an:null,peak:null,mode:"pure",cache:{},ctx:null,node:null};
+const SPECTRAL_SLICES=28, SPECTRAL_BANDS=56;
+const spectralPosition=(hz,sr)=>Math.log(Math.max(1,hz))/Math.log(sr/2);
+const S={x:null,sr:44100,name:"",an:null,peak:null,target:null,mode:"whole",cache:{},wholeSlices:null,ctx:null,node:null};
+const playbackHz=()=>S.target??S.peak;
 
 function fft(re,im,inv){
   const n=re.length;
@@ -139,17 +168,21 @@ function analyze(x,sr){
   for(let f=0;f<nF;f++){let s=0;const o=f*hop;for(let i=0;i<N;i++){const v=x[o+i]||0;s+=v*v;}rms[f]=Math.sqrt(s/N);if(rms[f]>mx)mx=rms[f];}
   const gate=mx*Math.pow(10,-45/20),acc=new Float64Array(B),re=new Float64Array(N),im=new Float64Array(N),P=new Float64Array(B);
   const K=Math.max(4,Math.round(B*0.01));let ws=0;const used=[];
+  const slices=Array.from({length:Math.min(SPECTRAL_SLICES,nF)},()=>new Float64Array(SPECTRAL_BANDS));
+  const bands=Array.from({length:B},(_,k)=>Math.floor(spectralPosition(k*sr/N,sr)*(SPECTRAL_BANDS-1)));
   for(let f=0;f<nF;f++){
     if(rms[f]<gate||rms[f]===0)continue;const o=f*hop;
     for(let i=0;i<N;i++){re[i]=(x[o+i]||0)*win[i];im[i]=0;}
     fft(re,im,false);let tot=0;
     for(let k=0;k<B;k++){P[k]=re[k]*re[k]+im[k]*im[k];tot+=P[k];}
+    const slice=slices[Math.floor(f*slices.length/nF)];
+    for(let k=1;k<B;k++)slice[bands[k]]=Math.max(slice[bands[k]],P[k]);
     const s=Float64Array.from(P).sort();let top=0;for(let k=B-K;k<B;k++)top+=s[k];
     const w=tot>0?Math.pow(top/tot,2):0;
     for(let k=0;k<B;k++)acc[k]+=w*P[k];ws+=w;used.push({start:o,w});
   }
   if(ws>0)for(let k=0;k<B;k++)acc[k]/=ws;
-  return {avg:acc,used};
+  return {avg:acc,used,slices};
 }
 function strongest(avg,sr){
   const B=avg.length,db=k=>10*Math.log10(avg[k]+1e-24);
@@ -173,28 +206,51 @@ function renderPure(f,sr){
   return norm(out,0.89);
 }
 
-function renderWhole(x,sr,an){
+function renderWhole(x,sr,an,ratio){
   const L=DUR*sr,rand=rng(2026),B=(N>>1)+1,hop=N>>2,win=hann(N);
   // 1) the average spectrum held forever: random-phase overlap-add
   const bed=new Float32Array(L),mag=new Float64Array(B);
-  for(let k=0;k<B;k++)mag[k]=k*sr/N<18?0:Math.sqrt(an.avg[k]);
+  for(let k=Math.ceil(18*N/sr);k<B;k++){
+    const target=k*ratio, bin=Math.floor(target), fraction=target-bin;
+    if(bin>=B-1)break;
+    mag[bin]+=an.avg[k]*(1-fraction);
+    mag[bin+1]+=an.avg[k]*fraction;
+  }
+  for(let k=0;k<B;k++)mag[k]=Math.sqrt(mag[k]);
   const re=new Float64Array(N),im=new Float64Array(N);
   for(let o=0;o<L;o+=hop){
     for(let k=0;k<B;k++){const ph=rand()*2*Math.PI;re[k]=mag[k]*Math.cos(ph);im[k]=mag[k]*Math.sin(ph);}
     for(let k=1;k<B-1;k++){re[N-k]=re[k];im[N-k]=-im[k];}im[0]=0;im[B-1]=0;
     fft(re,im,true);for(let i=0;i<N;i++)addWrap(bed,o+i,re[i]*win[i]);
   }
-  // 2) fractal grains: the whole clip replayed at original pitch, stretched across the loop
+  // 2) Fractal grains read the source at the same pitch ratio as the spectral bed.
   //    at 5 nested time scales. Each level halves the grain size and doubles how many
   //    times it sweeps the clip, so every scale is a copy of the one above it.
   const grains=new Float32Array(L),span=x.length,levels=5;
+  // Average across each source interval when reading faster to reduce aliasing.
+  const integral=ratio>1?new Float64Array(span+1):null;
+  if(integral)for(let i=0;i<span;i++)integral[i+1]=integral[i]+x[i];
+  const areaAt=p=>{
+    const i=Math.floor(p);
+    if(i<0)return 0;
+    if(i>=span)return integral[span];
+    return integral[i]+(p-i)*x[i];
+  };
+  const sample=p=>{
+    if(integral)return (areaAt(p+ratio)-areaAt(p))/ratio;
+    const i=Math.floor(p),fraction=p-i;
+    return (x[i]||0)*(1-fraction)+(x[i+1]||0)*fraction;
+  };
   for(let lv=0;lv<levels;lv++){
     const gl=Math.round(sr*0.32/Math.pow(2,lv)),gw=hann(gl),hopOut=gl>>1,sweeps=Math.pow(2,lv),lvGain=1/Math.sqrt(levels);
     for(let t=0;t<L;t+=hopOut){
-      const pos=Math.floor(((t/L)*sweeps%1)*Math.max(1,span-gl)+(rand()-0.5)*gl*0.25);
-      let e=0;for(let i=0;i<gl;i+=16){const v=x[pos+i]||0;e+=v*v;}
-      if(e===0)continue;
-      for(let i=0;i<gl;i++){const v=x[pos+i];if(v===undefined)break;addWrap(grains,t+i,lvGain*gw[i]*v);}
+      const sourceLength=gl*ratio;
+      const pos=Math.max(0,Math.floor(((t/L)*sweeps%1)*Math.max(1,span-sourceLength)+(rand()-0.5)*sourceLength*0.25));
+      for(let i=0;i<gl;i++){
+        const p=pos+i*ratio;
+        if(p>=span)break;
+        addWrap(grains,t+i,lvGain*gw[i]*sample(p));
+      }
     }
   }
   const out=new Float32Array(L),gb=0.6/rmsOf(bed),gg=0.4/rmsOf(grains);
@@ -225,29 +281,126 @@ function drawSpec(){
   if(S.peak){const X=lx(S.peak);g.strokeStyle=css("--peak");g.setLineDash([4,3]);g.beginPath();g.moveTo(X,pt);g.lineTo(X,pt+ph);g.stroke();g.setLineDash([]);}
 }
 
+function measureLoop(samples,sr){
+  const window=hann(N),re=new Float64Array(N),im=new Float64Array(N);
+  const bands=Array.from({length:N/2},(_,k)=>Math.floor(spectralPosition(k*sr/N,sr)*(SPECTRAL_BANDS-1)));
+  return Array.from({length:SPECTRAL_SLICES},(_,row)=>{
+    const start=Math.floor(row*samples.length/SPECTRAL_SLICES);
+    for(let i=0;i<N;i++){re[i]=samples[(start+i)%samples.length]*window[i];im[i]=0;}
+    fft(re,im,false);
+    const slice=new Float64Array(SPECTRAL_BANDS);
+    for(let k=1;k<N/2;k++)slice[bands[k]]=Math.max(slice[bands[k]],re[k]**2+im[k]**2);
+    return slice;
+  });
+}
+
+function drawSpectralView(){
+  const canvas=$("spectralView");
+  const {g,W,H}=fit(canvas);
+  if(!S.peak)return;
+  const angle=Number($("viewAngle").value)*Math.PI/180;
+  const width=W*.5, depth=Math.sin(angle)*width*.4;
+  const pure=S.mode==="pure";
+  const hz=pure?Math.max(1,Math.round(playbackHz()*DUR))/DUR:playbackHz();
+  const marker=spectralPosition(hz,S.sr);
+  canvas.setAttribute("aria-label","3D spectra of the source recording and "+(pure?"the pure tone":"the whole sound tuned to")+" "+hz.toFixed(2)+" Hz");
+  g.font="12px "+css("--mono");
+  g.textAlign="center";
+  for(const [panel,title,color] of [[0,"Recording","--accent"],[1,(pure?"Tone":"Whole sound")+" · "+hz.toFixed(2)+" Hz","--peak"]]){
+    const slices=panel===0?S.an.slices:S.wholeSlices;
+    const peak=Math.max(1e-24,...(slices??[]).map(slice=>Math.max(...slice)));
+    const level=power=>Math.max(0,1+10*Math.log10(Math.max(1e-24,power)/peak)/55);
+    const x=(frequency,time)=>panel*width+width*.19+frequency*width*.62+(time-.5)*depth;
+    const y=(time,height)=>H-30-time*H*.34-height*H*.35;
+    g.fillStyle=css("--ink");g.fillText(title,(panel+.5)*width,19);
+    for(const tick of [10,100,1000,10000]){
+      if(tick>=S.sr/2)continue;
+      const f=spectralPosition(tick,S.sr);
+      g.strokeStyle=css("--line");g.beginPath();g.moveTo(x(f,0),y(0,0));g.lineTo(x(f,1),y(1,0));g.stroke();
+      g.fillStyle=css("--muted");g.fillText(tick>=1000?tick/1000+"k":tick,x(f,0),H-12);
+    }
+    g.strokeStyle=css(color);
+    const drawSine=panel===1&&pure;
+    const rows=drawSine?SPECTRAL_SLICES:(slices?.length??0);
+    for(let row=rows-1;row>=0;row--){
+      const time=row/Math.max(1,rows-1);
+      const points=drawSine
+        ?[[0,0],[marker,0],[marker,1],[marker,0],[1,0]]
+        :Array.from(slices[row],(power,i)=>[i/(SPECTRAL_BANDS-1),level(power)]);
+      g.beginPath();g.moveTo(x(0,time),y(time,0));
+      for(const [frequency,height] of points)g.lineTo(x(frequency,time),y(time,height));
+      g.globalAlpha=panel===0?.64:.49;g.stroke();
+    }
+    g.globalAlpha=1;
+    if(panel===1){
+      const height=pure?1:0;
+      g.beginPath();g.moveTo(x(marker,0),y(0,height));g.lineTo(x(marker,1),y(1,height));g.stroke();
+    }
+  }
+}
+
+function drawOutput(){
+  const {g,W,H}=fit($("outputWave"));
+  const samples=S.cache[S.mode];
+  const caption=$("outputCaption");
+  if(!samples){
+    caption.textContent=S.peak===null?"Choose a sound with an audible signal.":"Preparing waveform…";
+    return;
+  }
+  const pure=S.mode==="pure";
+  const hz=pure?Math.max(1,Math.round(playbackHz()*DUR))/DUR:null;
+  const seconds=pure?4/hz:0.04;
+  const last=Math.min(samples.length-1,Math.round(seconds*S.sr));
+  caption.textContent=pure
+    ?"Four cycles of the "+hz.toFixed(2)+" Hz sine · "+(seconds*1000).toFixed(1)+" ms"
+    :"First 40 ms of the generated loop";
+  const mid=H/2;
+  g.strokeStyle=css("--line");g.beginPath();g.moveTo(0,mid);g.lineTo(W,mid);g.stroke();
+  g.strokeStyle=css("--peak");g.lineWidth=1.5;g.beginPath();g.moveTo(0,mid-samples[0]*mid*.9);
+  for(let i=1;i<=last;i++)g.lineTo(i/last*W,mid-samples[i]*mid*.9);
+  g.stroke();
+}
+
 function status(s){$("status").textContent=s;}
 function stop(){if(S.node){try{S.node.stop();}catch(e){}S.node=null;}$("playBtn").textContent="Play";}
 async function ensure(){
   if(S.cache[S.mode])return S.cache[S.mode];
   status(S.mode==="pure"?"Rendering pure tone…":"Rendering whole sound…");
   await new Promise(r=>setTimeout(r,20));
-  const out=S.mode==="pure"?renderPure(S.peak,S.sr):renderWhole(S.x,S.sr,S.an);
-  S.cache[S.mode]=out;status("Ready · 30 s loop");return out;
+  if(S.peak===null)return null;
+  if(S.cache[S.mode])return S.cache[S.mode];
+  const out=S.mode==="pure"?renderPure(playbackHz(),S.sr):renderWhole(S.x,S.sr,S.an,playbackHz()/S.peak);
+  if(S.mode==="whole")S.wholeSlices=measureLoop(out,S.sr);
+  S.cache[S.mode]=out;drawOutput();drawSpectralView();status("Ready · 30 s loop");return out;
 }
 function setMode(m){
   S.mode=m;$("modePure").setAttribute("aria-pressed",m==="pure");$("modeWhole").setAttribute("aria-pressed",m==="whole");
-  const wasPlaying=!!S.node;stop();if(S.x)ensure().then(()=>{if(wasPlaying)play();});
+  drawSpectralView();
+  const wasPlaying=!!S.node;stop();drawOutput();if(S.peak!==null)ensure().then(()=>{if(wasPlaying)play();});
 }
 async function play(){
   const out=await ensure();
+  if(!out)return;
   if(!S.ctx)S.ctx=new(window.AudioContext||window.webkitAudioContext)();
   if(S.ctx.state==="suspended")await S.ctx.resume();
+  if(out!==S.cache[S.mode])return;
+  stop();
   const b=S.ctx.createBuffer(1,out.length,S.sr);b.copyToChannel(out,0);
   const s=S.ctx.createBufferSource();s.buffer=b;s.loop=true;s.connect(S.ctx.destination);s.start();S.node=s;$("playBtn").textContent="Stop";
 }
 $("playBtn").addEventListener("click",()=>{S.node?stop():play();});
 $("modePure").addEventListener("click",()=>setMode("pure"));
 $("modeWhole").addEventListener("click",()=>setMode("whole"));
+$("viewAngle").addEventListener("input",drawSpectralView);
+$("targetHz").addEventListener("input",event=>{
+  const input=event.currentTarget;
+  if(!input.validity.valid)return;
+  S.target=input.value===""?null:input.valueAsNumber;
+  S.cache={};S.wholeSlices=null;
+  const wasPlaying=!!S.node;
+  stop();drawOutput();drawSpectralView();
+  if(S.peak!==null)ensure().then(()=>{if(wasPlaying)play();});
+});
 
 function wav(d,sr){
   const n=d.length,buf=new ArrayBuffer(44+n*2),v=new DataView(buf),w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
@@ -257,21 +410,28 @@ function wav(d,sr){
   return new Blob([buf],{type:"audio/wav"});
 }
 $("dlBtn").addEventListener("click",async()=>{
-  const out=await ensure(),a=document.createElement("a"),base=(S.name||"sound").replace(/\.[^.]+$/,"").replace(/[^\w-]+/g,"_");
+  const out=await ensure();
+  if(!out)return;
+  const a=document.createElement("a"),base=(S.name||"sound").replace(/\.[^.]+$/,"").replace(/[^\w-]+/g,"_");
   a.href=URL.createObjectURL(wav(out,S.sr));
-  a.download=base+(S.mode==="pure"?"_pure_"+S.peak.toFixed(1)+"Hz":"_whole_sound")+".wav";
+  a.download=base+(S.mode==="pure"?"_pure_":"_whole_sound_")+playbackHz().toFixed(1)+"Hz.wav";
   document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
 });
 
 async function load(x,sr,name){
-  stop();S.x=x;S.sr=sr;S.name=name;S.cache={};$("srcname").textContent=name+" · "+(x.length/sr).toFixed(2)+" s";
+  stop();S.x=x;S.sr=sr;S.name=name;S.cache={};S.wholeSlices=null;S.peak=null;drawOutput();drawSpectralView();$("srcname").textContent=name+" · "+(x.length/sr).toFixed(2)+" s";
+  const targetInput=$("targetHz");
+  targetInput.max=Math.ceil(sr/2)-1;
+  if(!targetInput.validity.valid){targetInput.value="";S.target=null;}
   status("Averaging…");$("playBtn").disabled=true;$("dlBtn").disabled=true;
   await new Promise(r=>setTimeout(r,20));
+  if(S.x!==x)return;
   S.an=analyze(x,sr);
   if(!S.an.used.length){S.peak=null;drawWave();drawSpec();$("hz").textContent="–";$("note").textContent="";status("That clip is silent.");return;}
   S.peak=strongest(S.an.avg,sr);
   $("hz").textContent=S.peak.toFixed(2)+" Hz";$("note").textContent=noteName(S.peak);
-  drawWave();drawSpec();await ensure();$("playBtn").disabled=false;$("dlBtn").disabled=false;
+  drawWave();drawSpec();drawSpectralView();await ensure();
+  if(S.x===x){$("playBtn").disabled=false;$("dlBtn").disabled=false;}
 }
 async function loadFile(file){
   if(!file)return;status("Reading "+file.name+"…");
@@ -288,7 +448,7 @@ const drop=$("drop");
 ["dragleave","drop"].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.remove("over");}));
 drop.addEventListener("drop",e=>loadFile(e.dataTransfer.files[0]));
 $("exampleBtn").addEventListener("click",()=>{const b=makeBark();load(b.x,b.sr,"Example: synthetic dog bark");});
-let rz;window.addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{drawWave();drawSpec();},120);});
+let rz;window.addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{drawWave();drawSpec();drawOutput();drawSpectralView();},120);});
 
 const ex=makeBark();load(ex.x,ex.sr,"Example: synthetic dog bark");
 })();

@@ -132,7 +132,7 @@ the topology as a hypergraph, plays music into the water, and shows the vision's
 
 | File | What it does |
 |---|---|
-| `live_fit.py` | The water's equation from each frame: level points, flow lines, Bessel/Helmholtz shapes, symmetry, redrawn through the measured lamp |
+| `live_fit.py` | The water's equation from each frame: level points, flow lines, Bessel/Helmholtz shapes, symmetry, redrawn through the measured lamp. How much of the water its daisies fill is the learner's definition |
 | `faraday.py` | Faraday pattern versus edge-wave rings, from dispersion and the silent dish |
 | `cymatic_sim.py` | Faraday-wave simulation of the dish under its measured LED ring |
 | `surface.py` | Surface schlieren: a height map from the floor's printed lines |
@@ -148,6 +148,8 @@ the topology as a hypergraph, plays music into the water, and shows the vision's
 `dish_time.py`, `opmap_alphabet.py`.
 
 **Plumbing:**
+- `audio_pump.py`: the drive tone's own process. The finder works its audio out half a second ahead
+  and hands it over, so its heavy work can never make the speaker pop.
 - `live.py`: live reload. Saving an analyser updates the running finder in about a second, with
   its state kept.
 - `rig_control.py`, `rig.py`: a localhost-only remote control (state, find, stop, snapshot). Its

@@ -100,6 +100,11 @@ footer{padding:48px 0 64px;border-top:1px solid var(--mist);font-size:15px;displ
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
+<style>
+.shape-score{margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;list-style:none}
+.shape-score li{min-width:0;font-size:.75rem;text-align:center}
+.shape-score canvas{display:block;width:100%;aspect-ratio:1;border-radius:50%;background:#16215c;margin-bottom:4px}
+</style>
 </head>
 <body>
 
@@ -121,7 +126,11 @@ footer{padding:48px 0 64px;border-top:1px solid var(--mist);font-size:15px;displ
         <div class="ctl"><label for="freq">Drive frequency <span id="freqv"></span></label><input id="freq" type="range" min="20" max="120" step="0.1" value="58"></div>
         <div class="ctl"><label for="amp">Amplitude <span id="ampv"></span></label><input id="amp" type="range" min="0.05" max="1" step="0.01" value="0.62"></div>
         <div class="ctl"><label for="sym">Wave symmetry <span id="symv"></span></label><input id="sym" type="range" min="2" max="12" step="1" value="6"></div>
-        <div class="btns"><button class="ghost" id="shake">Perturb the dish</button><a href="#loop"><button class="primary" tabindex="-1">Watch it learn</button></a></div>
+        <div class="btns"><button class="ghost" id="shake">Perturb the dish</button><button class="primary" id="music" type="button" aria-pressed="false" aria-describedby="music-description">Hear the composition</button><a href="#loop"><button class="ghost" tabindex="-1">Watch it learn</button></a></div>
+        <p id="music-description">Hear the composer answer the motion it sees in the water. The tuner keeps each note’s pitch fixed and searches for the amplitude closest to the target shape below.</p>
+        <p id="phrase-state"></p>
+        <p id="tuner-state"></p>
+        <ol class="shape-score" id="shape-score" aria-label="Last four water shapes in playing order"></ol>
       </div>
     </div>
   </div>
@@ -226,16 +235,41 @@ syncLabels();
 $('shake').onclick=()=>{jitter=1;rephase();setTimeout(()=>{jitter=.15;},900);};
 jitter=.15; rephase();
 
-// Faraday-style standing wave: superposition of s plane waves, subharmonic oscillation in time
-function compute(t){
+// Superpose standing-wave modes for the bass and the currently sounding note.
+// The melody uses capillary-wave scaling (wavenumber proportional to f^(2/3)).
+function compute(t, voices=music?.waves??[], now=audio?.currentTime??0){
   const k = S.f*0.42, n = Math.round(S.s), w = Math.cos(t*0.0021*S.f/10);
-  const dirs=[]; for(let q=0;q<n;q++){const th=Math.PI*q/n; dirs.push([Math.cos(th)*k,Math.sin(th)*k,phases[q]||0]);}
+  const bassWeight=music?w*S.a*.55:w*S.a;
+  const waves=[];
+  for(const voice of voices){
+    const age=now-voice.start;
+    if(age<0||age>=1.35)continue;
+    const sounding=Math.min(age,voice.duration??beat);
+    const tail=age-sounding;
+    const response=Math.min(1,age/.075)*Math.exp(-sounding/.34-tail/.26);
+    const waveNumber=Math.min(N,k*(voice.frequency/S.f)**(2/3));
+    // Show the crest envelope with a slow pulse so an observation can see the mode
+    // even when the underlying oscillation crosses zero.
+    const pulse=.75+.25*Math.cos(age*voice.frequency*.045);
+    waves.push([waveNumber,voice.level/.12*1.65*response*pulse]);
+  }
+  const dirs=[];
+  for(let q=0;q<n;q++){
+    const th=Math.PI*q/n;
+    dirs.push([Math.cos(th),Math.sin(th),phases[q]||0]);
+  }
   for (let j=0;j<N;j++){ const y=(j+.5)/N*2-1;
     for (let i=0;i<N;i++){ const p=j*N+i; if(!mask[p]){field[p]=0;continue;}
-      const x=(i+.5)/N*2-1; let v=0;
-      for(const d of dirs) v+=Math.cos(d[0]*x+d[1]*y+d[2]);
+      const x=(i+.5)/N*2-1; let displacement=0;
+      for(const [dx,dy,phase] of dirs){
+        const position=dx*x+dy*y;
+        displacement+=bassWeight*Math.cos(k*position+phase);
+        for(const [waveNumber,weight] of waves){
+          displacement+=weight*Math.cos(waveNumber*position+phase);
+        }
+      }
       const r=Math.hypot(x,y);
-      field[p]=(v/n)*w*S.a*(1-0.35*r*r);
+      field[p]=displacement/n*(1-0.35*r*r);
     }}
 }
 
@@ -264,8 +298,8 @@ function render(){
 
 // Topology readout: threshold crests, β0 = crest components, β1 = enclosed troughs
 const lab=new Int32Array(N*N), stack=new Int32Array(N*N);
-function betti(){
-  const thr=0.28*S.a; const fg=new Uint8Array(N*N);
+function betti(thr=0.28*S.a){
+  const fg=new Uint8Array(N*N);
   for(let p=0;p<N*N;p++) fg[p]=mask[p]&&Math.abs(field[p])>thr?1:0;
   lab.fill(0); let b0=0;
   const flood=(start,val,conn8,test)=>{let sp=0,touches=false;stack[sp++]=start;lab[start]=val;let size=0;
@@ -282,10 +316,174 @@ function betti(){
 }
 
 let last=[0,0], frame=0;
+let audio=null, music=null;
+const motif=[0,7,12,7];
+const beat=.50;
+const attack=.025, floor=.0001;
+const observationDelay=.15, musicCrestThreshold=.12;
+
+function playNote(now, frequency, level, duration){
+  music.voice={start:now,frequency,level,duration};
+  music.waves.push(music.voice);
+  const note=audio.createOscillator(), envelope=audio.createGain();
+  note.type='triangle';
+  note.frequency.value=frequency;
+  envelope.gain.setValueAtTime(floor,now);
+  envelope.gain.linearRampToValueAtTime(level,now+attack);
+  envelope.gain.exponentialRampToValueAtTime(floor,now+duration*.93);
+  note.connect(envelope).connect(music.output);
+  note.start(now);
+  note.stop(now+duration);
+}
+
+function captureShape(){
+  const score=$('shape-score');
+  const shape=betti(musicCrestThreshold);
+  const crests=[];
+  for(let y=3;y<N;y+=6)for(let x=3;x<N;x+=6){
+    const i=y*N+x;
+    if(mask[i])crests.push(Math.min(1,Math.abs(field[i])/.3));
+  }
+  const item=document.createElement('li'), snapshot=document.createElement('canvas');
+  snapshot.width=snapshot.height=100;
+  snapshot.getContext('2d').drawImage(cv,0,0,100,100);
+  snapshot.setAttribute('role','img');
+  snapshot.setAttribute('aria-label',`Water pattern with ${shape[0]} crest regions and ${shape[1]} enclosed holes`);
+  item.appendChild(snapshot);
+  const label=document.createElement('span');
+  label.textContent=`${Math.round(music.voice.frequency)} Hz · ${(music.voice.level/.12).toFixed(2)} · β ${shape.join('/')}`;
+  item.appendChild(label);
+  score.appendChild(item);
+  while(score.children.length>4)score.firstElementChild.remove();
+  music.shapes.push(crests);
+  music.voice.captured=true;
+}
+
+function choosePhrase(shapes, previous){
+  const distance=(a,b)=>a.reduce((total,value,i)=>total+Math.abs(value-b[i]),0)/a.length;
+  const transitions=shapes.slice(1).map((shape,i)=>distance(shape,shapes[i]));
+  const motion=transitions.reduce((total,change)=>total+change,0);
+  const separation=distance(shapes[0],shapes.at(-1));
+  const same=notes=>notes.every((note,i)=>previous[i]===note);
+  if(motion/Math.max(1,transitions.length)<.13){
+    const quiet=[0,4,7,12];
+    return {
+      notes:same(quiet)?[0,7,4,12]:quiet,
+      durations:[.36,.36,.48,.72], gaps:[.16,.06,.18,.4],
+      reason:"The crests barely moved. Let the answer breathe, then lift the last note."
+    };
+  }
+  if(separation>=motion*.45&&transitions.at(-1)>=motion/transitions.length){
+    const descent=[12,7,4,0];
+    return {
+      notes:same(descent)?[16,12,7,0]:descent,
+      durations:[.25,.24,.26,.66], gaps:[.02,.02,.02,.27],
+      reason:"The crests were still moving at the end. Answer quickly, then settle on a long low note."
+    };
+  }
+  const reprise=[0,7,12,4];
+  return {
+    notes:same(reprise)?motif:reprise,
+    durations:[.38,.34,.49,.64], gaps:[.05,.04,.08,.25],
+    reason:"The motion eased or folded back. Return to the motif and linger on its ending."
+  };
+}
+
+function tuneAmplitude(frequency,now,t){
+  const target=[$('t0').valueAsNumber,$('t1').valueAsNumber];
+  const goal=target.map((value,i)=>Number.isFinite(value)?value:[7,1][i]);
+  const currentField=field.slice();
+  const sampleTime=reduce?0:t+observationDelay*1000;
+  const sampleAudioTime=now+observationDelay;
+  compute(sampleTime,music.waves,sampleAudioTime);
+  const base=field.slice();
+  compute(sampleTime,[...music.waves,{start:now,frequency,level:.12}],sampleAudioTime);
+  const response=field.map((value,i)=>value-base[i]);
+  let best=null;
+  for(const amplitude of [.16,.32,.50,.72,1]){
+    const level=amplitude*.12;
+    for(let i=0;i<field.length;i++)field[i]=base[i]+amplitude*response[i];
+    const shape=betti(musicCrestThreshold);
+    const error=Math.abs(shape[0]-goal[0])+Math.abs(shape[1]-goal[1]);
+    if(!best||error<best.error)best={level,amplitude,shape,error};
+    if(error===0)break;
+  }
+  field.set(currentField);
+  $('tuner-state').textContent=`${frequency.toFixed(1)} Hz · Amplitude ${best.amplitude.toFixed(2)} · Predicted β₀ ${best.shape[0]}, β₁ ${best.shape[1]}`;
+  return best.level;
+}
+
+function updateMusic(t){
+  if(!music||audio.state!=='running')return;
+  const now=audio.currentTime;
+  music.waves=music.waves.filter(wave=>now-wave.start<1.35);
+  music.bass.frequency.setTargetAtTime(S.f,now,.06);
+  music.bassLevel.gain.setTargetAtTime(.09*S.a,now,.06);
+  if(music.voice&&!music.voice.captured&&now-music.voice.start>=observationDelay)captureShape();
+  if(now<music.nextNote)return;
+  if(music.step===music.notes.length){
+    const next=choosePhrase(music.shapes,music.notes);
+    music.notes=next.notes;
+    music.durations=next.durations;
+    music.gaps=next.gaps;
+    music.shapes=[];
+    music.step=0;
+    music.phrase++;
+    $('phrase-state').textContent=`Phrase ${music.phrase} · ${next.reason}`;
+  }
+  const step=music.step++;
+  const semitones=music.notes[step];
+  const frequency=S.f*4*2**(semitones/12);
+  const level=tuneAmplitude(frequency,now,t);
+  const start=audio.currentTime;
+  const duration=music.durations[step];
+  playNote(start,frequency,level,duration);
+  music.nextNote=start+duration+music.gaps[step];
+}
+
+const musicButton=$('music');
+musicButton.addEventListener('click',async()=>{
+  if(music){
+    const now=audio.currentTime;
+    music.output.gain.setTargetAtTime(0,now,.015);
+    music.bass.stop(now+.08);
+    const output=music.output;
+    setTimeout(()=>output.disconnect(),120);
+    music=null;
+  }else{
+    const Audio=window.AudioContext||window.webkitAudioContext;
+    if(!Audio){musicButton.textContent='Audio unavailable';musicButton.disabled=true;return;}
+    musicButton.disabled=true;
+    try{
+      audio??=new Audio();
+      await audio.resume();
+    }catch{
+      musicButton.textContent='Retry music';
+      return;
+    }finally{
+      musicButton.disabled=false;
+    }
+    const output=audio.createGain(), bass=audio.createOscillator(), bassLevel=audio.createGain();
+    output.gain.value=1;
+    output.connect(audio.destination);
+    bass.frequency.value=S.f;
+    bassLevel.gain.value=0;
+    bass.connect(bassLevel).connect(output);
+    bass.start();
+    music={output,bass,bassLevel,nextNote:audio.currentTime,shapes:[],waves:[],notes:motif,
+      durations:[.36,.36,.36,.64],gaps:[.08,.08,.08,.28],step:0,phrase:1};
+    $('shape-score').replaceChildren();
+    $('phrase-state').textContent='Phrase 1 · Play the opening motif and watch the water.';
+  }
+  musicButton.setAttribute('aria-pressed',String(!!music));
+  musicButton.textContent=music?'Stop music':'Hear the composition';
+});
+
 function tick(t){
   S.f+=(T.f-S.f)*.08; S.a+=(T.a-S.a)*.08; S.s=T.s;
   compute(reduce?0:t); render();
   if(frame++%8===0){ last=betti(); $('b0').textContent=last[0]; $('b1').textContent=last[1]; }
+  updateMusic(t);
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);

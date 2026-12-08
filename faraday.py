@@ -83,7 +83,10 @@ class FaradayReader:
     """Reads a square crop of the dish (the mask circle filling it).
 
     update() returns a dict, or None until the silent dish has been seen:
-      definition   F / (F + E + N), 0..1, smoothed over about a second
+      definition   the Faraday waves' size against their full size at this
+                   frequency, 0..1 (see DEFINITION below); smoothed over about a second
+      share        F / (F + E + N): the Faraday share of the wave energy (the old definition)
+      full         the energy (x silent) that counts as full here, learned this run
       faraday      F in units of the silent dish's energy in the same bands:
                    the pattern's strength, with no ceiling (grows with drive)
       edge         E likewise
@@ -102,6 +105,32 @@ class FaradayReader:
     INNER = 0.74             # of the mask radius: inside the lamp's ring of reflections
     SMOOTH = 0.12            # per reading: about a second at 8-10 readings a second
     SCALES = (0.85, 0.90, 0.95, 1.0, 1.05, 1.10, 1.15)
+
+    # DEFINITION, since 2026-12-08: how big the Faraday waves are, as a share
+    # of their full size at this frequency. The share that was here before
+    # (F against the edge waves, now reported as "share") reads what KIND of
+    # wave is on the water, not how much: at 45 Hz on 12-08 a first faint ring
+    # read 0.62 and a nearly perfect pattern 0.51 (its strong edge waves pull
+    # the share down), so the learner left the best pattern and, going down to
+    # let the water go flat, never saw flat water. The Faraday band's energy
+    # over the silent dish rose 5x -> 9x -> 26x -> 69x -> 149x with the
+    # pattern that night. Energy goes as the square of the waves' height, so
+    # the size is its square root, against the size where the waves stop
+    # growing. That top is the dish's own and differs ~10x between
+    # frequencies (about 150x at 30-45 Hz, 13x at 75 Hz in the old runs), so
+    # it is learned per frequency this run from the readings themselves:
+    # while the highest drive visited still reads the most, the top is not
+    # reached and full is put ahead of it (FULL_AHEAD), so the climb goes
+    # on; once a higher drive reads no more, the most is the top.
+    BIN = 0.0025             # drive bins, as the dish map's
+    ABOVE_N = 2              # readings a higher bin needs to say the top is reached
+    FULL_AHEAD = 1.5         # energy still to come while the top is not reached
+    PLATEAU = 0.8            # once reached: within the top's own scatter counts as full
+                             # (the top drives read 133-173x at 45 Hz on 12-08), so the
+                             # lowest drive that reaches it, where the still pattern is, is full
+    FULL_MIN = 8.0           # full is never less than this over the silent dish: flat
+                             # water's flicker in the band is about 1x
+    _curve = None            # class default (live reload): freq -> {bin: recent energies}
 
     def __init__(self, dish_mm=40.0, depth_mm=5.0, water_fraction=0.9):
         self.dish_mm = float(dish_mm)
@@ -140,7 +169,31 @@ class FaradayReader:
         self.nominal = self.dish_mm / (self.RES * self.water_fraction)
         self.scale_k = 1.0
         self.smooth = None
+        self._curve = None          # readings at the old scale were of other bands
         return True
+
+    def _full_size(self, drive_hz, amplitude, energy, mixed):
+        """File this reading, and return the energy that counts as full at
+        this frequency (see DEFINITION above), or None with nothing to go on."""
+        if self._curve is None:
+            self._curve = {}
+        bins = self._curve.setdefault(round(float(drive_hz), 1), {})
+        if amplitude > 0 and not mixed:
+            b = int(round(float(amplitude) / self.BIN))
+            bins.setdefault(b, collections.deque(maxlen=12)).append(float(energy))
+        med = {b: float(np.median(v)) for b, v in bins.items()}
+        if not med:
+            return None
+        b_top = max(med, key=med.get)
+        top = med[b_top]
+        # The top is reached when a higher drive, read more than once, gave
+        # no more, or when the drive has come back down from it (the learner
+        # found its ceiling there: 30 Hz on 12-08 locked a full pattern at
+        # 0.182 just under its highest drive and read only 0.68).
+        here = int(round(float(amplitude) / self.BIN)) if amplitude > 0 and not mixed else None
+        reached = (any(b > b_top and len(bins[b]) >= self.ABOVE_N for b in bins)
+                   or (here is not None and here < b_top))
+        return max(self.FULL_MIN, self.PLATEAU * top if reached else self.FULL_AHEAD * top)
 
     # ── the spectrum ──
     def profile(self, crop):
@@ -201,12 +254,15 @@ class FaradayReader:
         now = np.array([far, edg, n_far, n_edg], dtype=float)
         self.smooth = now if self.smooth is None else self.smooth + self.SMOOTH * (now - self.smooth)
         far, edg, n_far, n_edg = self.smooth
-        definition = far / (far + edg + n_far + n_edg + 1e-12)
+        share = far / (far + edg + n_far + n_edg + 1e-12)
+        energy = far / (n_far + 1e-12)          # the Faraday band over the silent dish
+        full = self._full_size(drive_hz, amplitude, energy, mixed)
+        definition = 0.0 if not full else float(np.sqrt(min(1.0, max(0.0, energy) / full)))
         spacing = mm_per_px / np.maximum(self.cyc, 1e-9)
         ok = (spacing > 1.5) & (spacing < 30.0)
         peak = float(spacing[ok][int(np.argmax(excess[ok]))]) if excess[ok].any() else None
         self.latest = dict(
-            definition=float(definition),
+            definition=float(definition), share=float(share), full=full,
             faraday=float(far / (n_far + 1e-12)), edge=float(edg / (n_edg + 1e-12)),
             peak_mm=peak, faraday_mm=faraday_mm(drive_hz, self.depth_mm),
             edge_mm=edge_mm(drive_hz, self.depth_mm), scale=float(mm_per_px))
@@ -219,7 +275,8 @@ class FaradayReader:
         kind = ("flat" if s["faraday"] < 1.0 and s["edge"] < 1.0
                 else "edge waves (rings)" if s["definition"] < 0.5 and s["edge"] > s["faraday"]
                 else "Faraday pattern")
-        return (f"Physics: {kind}  |  definition {100 * s['definition']:.0f}% (Faraday share of the wave energy)"
+        return (f"Physics: {kind}  |  definition {100 * s['definition']:.0f}% (the Faraday waves' size against their full"
+                f" size here, {'-' if not s.get('full') else format(s['full'], '.0f')}x silent)"
                 f"  |  Faraday {s['faraday']:.1f}x silent, edge waves {s['edge']:.1f}x"
                 f"  |  bands {'-' if s['peak_mm'] is None else format(s['peak_mm'], '.1f')} mm apart"
                 f" (Faraday {s['faraday_mm'] / 2:.1f}, edge {s['edge_mm'] / 2:.1f})")
