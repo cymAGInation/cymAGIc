@@ -5,7 +5,7 @@
 Sound in. Geometry out. The water does the math. The computer learns the water. Nobody labels
 anything.
 
-![The dish rebuilt from logged barcodes](barcode_reconstruction.gif)
+![A cymatic pattern in the dish](cymagic-dish-2-black.jpg)
 
 ---
 
