@@ -8,7 +8,16 @@ Recursive Self Improving Physics Neural Network with analog wave computation
 physical cymatic created with machine learning - no pretraining 
 ---
 
-## The idea: Analog Grounded Intelligence - agi - machine learning, fluid dynamics, wave physics, analog computing
+
+##  Analog Grounded Intelligence - agi - machine learning, fluid dynamics, wave physics, analog computing
+
+CymAGIc is a novel framework for an Analog Grounded Intelligence computer using cymatics - visible standing waves created in sound and liquid - as an organic physics based ai programming language, with natural wave interference as the computation processor, and a self observant closed feedback loop for recursive self improving physics machine learning, and an emergent imagination - cymAGInation - where thinking is not code in a human defined language, but a playground where thoughts and ideas can be analog and natural.
+
+
+For modern computers to simulate fluid dynamics it took 72 hours, 96 processors, for 38 million equations solved every 5 millisecond, in one example. CymAGIc proposes to use fluid dynamics for emergent analog computation and intelligence, and to use analog wave interference to simulate a virtual super/quantum computer and neural network. 
+
+
+(ai summary)
 
 Today's AI learns from mountains of human-made data, on chips that simulate the world one number
 at a time. cymAGIc goes the other way. Physics is the computer, physics is the teacher, and the
