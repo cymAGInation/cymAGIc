@@ -1,9 +1,8 @@
 # cymAGIc
 
-**A dish of water that computes, and a machine that teaches itself its physics.**
+Cymatic Analog Grounded Intelligence Computing
 
-Sound in. Geometry out. The water does the math. The computer learns the water. Nobody labels
-anything.
+Recursive Self Improving Physical Neural Network with analog wave computation 
 
 ![A cymatic pattern in the dish](cymagic-dish-2-black.jpg)
 
