@@ -2,13 +2,13 @@
 
 Cymatic Analog Grounded Intelligence Computing
 
-Recursive Self Improving Physical Neural Network with analog wave computation 
+Recursive Self Improving Physics Neural Network with analog wave computation 
 
 ![A cymatic pattern in the dish](cymagic-dish-2-black.jpg)
-
+physical cymatic created with machine learning - no pretraining 
 ---
 
-## The idea: self-unsupervised physics RSI
+## The idea: Analog Grounded Intelligence - agi - machine learning, fluid dynamics, wave physics, analog computing
 
 Today's AI learns from mountains of human-made data, on chips that simulate the world one number
 at a time. cymAGIc goes the other way. Physics is the computer, physics is the teacher, and the
