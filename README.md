@@ -5,7 +5,7 @@ Cymatic Analog Grounded Intelligence Computing
 Recursive Self Improving Physics Neural Network with analog wave computation 
 
 ![A cymatic pattern in the dish](cymagic-dish-2-black.jpg)
-physical cymatic created with machine learning - no pretraining 
+physical cymatic created in fluid with machine learning - no pretraining 
 ---
 
 
