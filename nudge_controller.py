@@ -3170,6 +3170,12 @@ class NeuralNudger(NudgeController):
             self._edge = (self.freq, s[1])         # the lock may form there
             self._full_at = (self.freq, s[1])      # plain raises stop there
             self._fixed_lock = None
+            # It has found the top, as the motion branch says: from here on it
+            # only creeps back up. Without this the return skipped that branch,
+            # and on 12-12 at 50 Hz every climb back from 0.0675 leapt 20% a
+            # step (0.0696 -> 0.0835 -> 0.1002 -> 0.1202) into motion and back,
+            # 6 times, never looking at the drives in between.
+            self._flat_careful, self._flat_raises = True, 0
             return s[1], (f"motion {self._last_motion_x:.0%} above the still pattern at {s[1]:.4f} "
                           f"(def {s[2]:.2f}); back to it in one move")
         mx = self._last_motion_x
