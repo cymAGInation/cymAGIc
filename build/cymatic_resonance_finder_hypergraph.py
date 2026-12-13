@@ -8623,6 +8623,25 @@ class Display:
         elif self._sound_result is not None:
             self._start_sound(self._sound_result)
 
+    def _remote_find(self, command):
+        """Route visitor tones through the same waveform and learner as Sound."""
+        hz = round(command["hz"], 1)
+        if command["cmd"] == "fractal":
+            if not HAVE_STANDING_TONE:
+                return
+            grains = rig_control.decode_wave(command["wave"])
+            table = standing_tone.grain_table(grains, hz, self._driver.samplerate)
+            if self.autoscan:
+                self._toggle_autoscan()
+            self._sound_set_playing(False)
+            self.sound_wave = dict(carrier=hz, table=table, grains=grains, remote=True)
+            self._sound_var.set(f"Live fractal · {hz:.1f} Hz")
+        elif self.sound_wave and self.sound_wave.get("remote"):
+            self._sound_set_playing(False)
+            self._sound_var.set(f"Live tone · {hz:.1f} Hz")
+        self.set_freq_display(hz)
+        self._on_find(True)
+
     def _start_sound(self, r):
         # Read NOW, not at upload, so changing the box and pressing Start is
         # enough. The chord's intervals are always taken from the 45-90 fold;
@@ -10074,6 +10093,9 @@ def run(args):
         teach = getattr(controller, "_last_teacher", None)
         return {
             "time": time.time(), "freq": float(driver.freq), "amp": float(driver.amp),
+            "fractal": (HAVE_STANDING_TONE and hasattr(rig_control, "decode_wave")
+                        and not dish_conductor.enabled and word_tuner is None and pulse is None),
+            "fractal_active": bool(display.sound_wave and display.sound_wave.get("remote")),
             "amp_max": float(args.amp_max), "phase": str(getattr(controller, "_phase", "")),
             "locked": bool(lock.get("locked")), "lock_amp": lock.get("amp"),
             "found": bool(getattr(controller, "found", False)),
@@ -10109,10 +10131,10 @@ def run(args):
             if control is not None:
                 for _cmd in control.pending():
                     print(f"  [CONTROL] {_cmd['cmd']}" + (f" {_cmd['hz']:g} Hz" if _cmd["cmd"] == "find" else ""))
-                    if _cmd["cmd"] == "find":
-                        display.set_freq_display(_cmd["hz"])
-                        display._on_find(True)
+                    if _cmd["cmd"] in ("find", "fractal"):
+                        display._remote_find(_cmd)
                     elif _cmd["cmd"] == "stop":
+                        state["freq_changed"] = False
                         display._on_stop()
                     elif _cmd["cmd"] == "snapshot":
                         _snapshot_wanted = _cmd["id"]

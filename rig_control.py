@@ -7,6 +7,7 @@ an Origin header) is refused, so no web page can drive the speaker.
 
     GET  /state      what the finder is doing and reading right now (JSON)
     POST /command    {"cmd": "find", "hz": 45}   go to a frequency and find resonance
+                     {"cmd": "fractal", "hz": 93, "wave": "..."}  find with a harmonic carrier
                      {"cmd": "stop"}             stop the search, tone off
                      {"cmd": "snapshot"}         save the camera frame (runs/snapshots/)
                      {"cmd": "quit"}             close the finder
@@ -22,7 +23,10 @@ the amplitude ceiling set at start cannot be changed from here.
 rig.py is the client: it launches the finder, runs experiment plans and
 writes what happened.
 """
+import base64
 import http.server
+import math
+import struct
 import json
 import os
 import queue
@@ -32,7 +36,21 @@ import time
 
 CONTROL_DIR = os.path.expanduser("~/.cymagic")
 CONTROL_FILE = os.path.join(CONTROL_DIR, "control.json")
-COMMANDS = ("find", "stop", "snapshot", "quit", "sweep", "sweep_off")
+COMMANDS = ("find", "fractal", "stop", "snapshot", "quit", "sweep", "sweep_off")
+
+
+def decode_wave(encoded):
+    """64 little-endian float32 cosine/sine pairs. DC and gain are local."""
+    if not isinstance(encoded, str) or len(encoded) != 684:
+        raise ValueError("Expected 64 harmonics")
+    data = base64.b64decode(encoded, validate=True)
+    if len(data) != 512:
+        raise ValueError("Invalid harmonic data")
+    bins = [complex(cosine, -sine) for cosine, sine in struct.iter_unpack("<ff", data)]
+    peak = max(map(abs, bins))
+    if not all(math.isfinite(abs(z)) for z in bins) or not peak or abs(bins[0]) < .59 * peak:
+        raise ValueError("Invalid harmonic balance")
+    return [0j] + [z / peak for z in bins]
 
 
 class ControlServer:
@@ -101,7 +119,7 @@ class ControlServer:
                 if name not in COMMANDS:
                     self._deny(400, f"cmd must be one of {', '.join(COMMANDS)}")
                     return
-                if name in ("find", "sweep"):
+                if name in ("find", "fractal", "sweep"):
                     try:
                         hz = float(cmd.get("hz"))
                     except (TypeError, ValueError):
@@ -111,6 +129,13 @@ class ControlServer:
                         self._deny(400, "hz must be 1..2000")
                         return
                     cmd = {"cmd": name, "hz": hz}
+                    if name == "fractal":
+                        try:
+                            decode_wave(raw.get("wave"))
+                        except ValueError as error:
+                            self._deny(400, str(error))
+                            return
+                        cmd["wave"] = raw["wave"]
                     if name == "sweep" and raw.get("start") is not None:
                         try:
                             st = float(raw.get("start"))
