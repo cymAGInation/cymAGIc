@@ -8439,7 +8439,8 @@ class Display:
         tk.Label(srow, text="Hz", bg="#12121E", fg="#8FA0C8",
                  font=("Segoe UI", 9)).pack(side="left", padx=(1, 6))
         self._sound_mode = tk.StringVar(value="tone")
-        menu = tk.OptionMenu(srow, self._sound_mode, "tone", "chord", "cycle", "fractal")
+        menu = tk.OptionMenu(srow, self._sound_mode, "tone", "chord", "cycle", "fractal",
+                             command=self._sound_mode_changed)
         menu.configure(bg="#12121E", fg="#F5B85A", highlightthickness=0,
                        font=("Segoe UI", 9), width=7)
         menu.pack(side="left")
@@ -8584,10 +8585,20 @@ class Display:
 
     SOUND_FOLD_LO = 45.0      # empty box: fold by octaves into 45-90 Hz
 
+    def _sound_mode_changed(self, mode):
+        pitch = self._sound_into_var.get().strip()
+        if mode == "fractal" and not pitch:
+            self._sound_into_var.set("0")
+        elif mode != "fractal" and pitch == "0":
+            self._sound_into_var.set("")
+
     def _sound_at(self):
         """The frequency typed in the `at` box, or None for the fold."""
         try:
-            return max(1.0, float(self._sound_into_var.get()))
+            pitch = float(self._sound_into_var.get())
+            if self._sound_mode.get() == "fractal":
+                return pitch if math.isfinite(pitch) and pitch >= 1 else None
+            return max(1.0, pitch)
         except ValueError:
             return None
 
@@ -8648,6 +8659,9 @@ class Display:
         # a typed frequency then moves the whole sound there exactly.
         r = standing_tone.refold(r, self.SOUND_FOLD_LO)
         at = self._sound_at()
+        if self._sound_mode.get() == "fractal" and at is None:
+            self._sound_var.set("Choose a fractal pitch of at least 1 Hz")
+            return
         if at is not None:
             r = dict(r, drive_hz=at)
             if r.get("cycle"):
