@@ -8588,8 +8588,8 @@ class Display:
     def _sound_mode_changed(self, mode):
         pitch = self._sound_into_var.get().strip()
         if mode == "fractal" and not pitch:
-            self._sound_into_var.set("0")
-        elif mode != "fractal" and pitch == "0":
+            self._sound_into_var.set("40")
+        elif mode != "fractal" and pitch in ("0", "40"):
             self._sound_into_var.set("")
 
     def _sound_at(self):
