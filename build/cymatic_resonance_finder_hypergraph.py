@@ -8390,9 +8390,10 @@ class Display:
         typing the frequency and pressing Find.
 
         Sound... only analyses; Start plays the result in whichever mode is
-        selected at that moment (so one file can be tried all three ways),
+        selected at that moment (so one file can be tried several ways),
         Stop silences it.
 
+        Fractal: four scales of grains resynthesized as a periodic waveform.
         Tone: the average's single strongest peak, one sine.
         Chord: the WHOLE average folded into the octave; its strongest note
         is the carrier the learner tunes, the others ride on it as partials
@@ -8438,12 +8439,11 @@ class Display:
         tk.Label(srow, text="Hz", bg="#12121E", fg="#8FA0C8",
                  font=("Segoe UI", 9)).pack(side="left", padx=(1, 6))
         self._sound_mode = tk.StringVar(value="tone")
-        for m in ("tone", "chord", "cycle"):
-            tk.Radiobutton(srow, text=m, value=m, variable=self._sound_mode,
-                           bg="#12121E", fg="#F5B85A", selectcolor="#12121E",
-                           activebackground="#12121E", activeforeground="#F5B85A",
-                           highlightthickness=0, bd=0,
-                           font=("Segoe UI", 9)).pack(side="left", padx=(0, 2))
+        menu = tk.OptionMenu(srow, self._sound_mode, "tone", "chord", "cycle", "fractal")
+        menu.configure(bg="#12121E", fg="#F5B85A", highlightthickness=0,
+                       font=("Segoe UI", 9), width=7)
+        menu.pack(side="left")
+        self._grain_window = None
         # The sound's status text sits on the Second Tone row (see there).
         # Here, at the end of this row, its 44 reserved characters were about
         # 350 px of empty space past "cycle": the row was wider than the
@@ -8451,11 +8451,76 @@ class Display:
         # off.
         self._sound_var = tk.StringVar(value="")
 
+    def _show_grains(self):
+        """Display the same one-cycle table the driver receives."""
+        window = tk.Toplevel(self.root)
+        self._grain_window = window
+        window.title("Harmonic fractal granulation")
+        canvas = tk.Canvas(window, width=440, height=210, bg="#10152d", highlightthickness=0)
+        canvas.pack()
+        controls = tk.Frame(window)
+        controls.pack(pady=6)
+        entry = tk.Entry(controls, textvariable=self._freq_var, width=8)
+        entry.pack(side="left")
+        tk.Label(controls, text="Hz").pack(side="left")
+
+        def retune(event=None):
+            if self.sound_wave and "grains" in self.sound_wave:
+                self._sound_retune()
+                self._on_find(force_relock=True)
+
+        entry.bind("<Return>", retune)
+        tk.Button(controls, text="Retune", command=retune).pack(side="left")
+        tk.Button(controls, text="Stop", command=self._on_stop).pack(side="left")
+        canvas.create_oval(24, 24, 176, 176, outline="#38486b")
+        canvas.create_line(200, 100, 430, 100, fill="#38486b")
+        cursor = canvas.create_oval(0, 0, 8, 8, fill="#ffc181", outline="")
+        previous = None
+
+        def refresh():
+            nonlocal previous
+            if self._grain_window is not window:
+                return
+            wave = self.sound_wave
+            if not wave or "grains" not in wave:
+                self._grain_window = None
+                window.destroy()
+                return
+            table = wave["table"]
+            if previous is not table:
+                previous = table
+                canvas.delete("trace")
+                ring, line = [], []
+                for i in range(len(table) + 1):
+                    u = i / len(table)
+                    r = 76 + 20 * table[i % len(table)]
+                    ring.extend((100 + r * math.sin(math.tau*u), 100 - r * math.cos(math.tau*u)))
+                    line.extend((200 + 230*u, 100 - 65*table[3*i % len(table)]))
+                for points in (ring, line):
+                    canvas.create_line(*points, fill="#77deea", width=2, tags="trace")
+                hz = wave["carrier"]
+                canvas.create_text(320, 188, text=f"{hz:.1f} Hz    {1000/hz:.2f} ms per cycle",
+                                   fill="white", tags="trace")
+                canvas.tag_raise(cursor)
+            # A slowed phase marker keeps the cycle readable at audio rates.
+            u = (time.monotonic() * .4) % 1
+            r = 76 + 20 * table[int(u * len(table))]
+            x, y = 100 + r * math.sin(math.tau*u), 100 - r * math.cos(math.tau*u)
+            canvas.coords(cursor, x-4, y-4, x+4, y+4)
+            window.after(40, refresh)
+
+        def close():
+            self._grain_window = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", close)
+        refresh()
+
     def _on_sound(self):
         from tkinter import filedialog
         path = filedialog.askopenfilename(
             parent=self.root, title="Choose a sound",
-            filetypes=[("Audio", "*.wav *.mp3 *.m4a *.aac *.aif *.aiff *.aifc *.caf *.flac *.mp4"),
+            filetypes=[("Audio", "*.wav *.mp3 *.m4a *.aac *.aif *.aiff *.aifc *.caf *.flac *.mp4 *.ogg *.opus *.webm"),
                        ("All files", "*")])
         if not path:
             return
@@ -8508,6 +8573,9 @@ class Display:
         self._sound_playing = on
         if not on:
             self.sound_chord = self.sound_wave = None
+            if getattr(self, "_grain_window", None) is not None:
+                self._grain_window.destroy()
+                self._grain_window = None
         if hasattr(self, "_sound_play_btn"):
             self._sound_play_btn.configure(
                 text="\u25A0 Stop" if on else "\u25B6 Start",
@@ -8533,6 +8601,15 @@ class Display:
             f = max(1.0, float(self._freq_var.get()))
         except ValueError:
             return
+        if self.sound_wave and "grains" in self.sound_wave:
+            f = round(f, 1)
+            rate = getattr(self._driver, "samplerate", 44100)
+            if not math.isfinite(f) or f > .47 * rate:
+                self.set_freq_display(self.sound_wave["carrier"])
+                self._sound_var.set("Pitch outside the audio device range")
+                return
+            self.set_freq_display(f)
+            self.sound_wave["table"] = standing_tone.grain_table(self.sound_wave["grains"], f, rate)
         for snd in (self.sound_wave, self.sound_chord):
             if snd is not None:
                 snd["carrier"] = f
@@ -8563,7 +8640,18 @@ class Display:
         cyc = r.get("cycle")
         ch = r.get("chord") if mode == "chord" else None
         self.sound_chord = self.sound_wave = None
-        if mode == "cycle" and cyc:
+        if mode == "fractal":
+            carrier = round(r["drive_hz"], 1)
+            rate = getattr(self._driver, "samplerate", 44100)
+            if not math.isfinite(carrier) or carrier > .47 * rate:
+                self._sound_var.set("Pitch outside the audio device range")
+                return
+            table = standing_tone.grain_table(r["grains"], carrier, rate)
+            self.sound_wave = dict(carrier=carrier, table=table, grains=r["grains"])
+            r = dict(r, drive_hz=carrier)
+            self._sound_var.set(self._fit(f"Fractal {carrier:.1f} Hz · {r['name']}", 44))
+            self._show_grains()
+        elif mode == "cycle" and cyc:
             carrier = round(cyc["drive_hz"], 1)
             self.sound_wave = {"carrier": carrier, "table": cyc["table"]}
             r = dict(r, drive_hz=carrier)

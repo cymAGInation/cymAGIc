@@ -83,12 +83,22 @@ def load_audio(path):
             subprocess.run([conv, "-f", "WAVE", "-d", "LEI16", path, tmp],
                            check=True, capture_output=True)
             return _read_wav(tmp)
-        except subprocess.CalledProcessError as e:
-            raise ValueError(f"couldn't decode {os.path.basename(path)}: "
-                             f"{e.stderr.decode(errors='ignore').strip()}")
+        except subprocess.CalledProcessError:
+            pass  # Some CoreAudio installations cannot convert AAC.
         finally:
-            os.remove(tmp)
-    return _read_wav(path)
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    if str(path).lower().endswith(".wav"):
+        return _read_wav(path)
+    decoder = shutil.which("ffmpeg")
+    if not decoder:
+        raise ValueError("Use a PCM WAV or install FFmpeg for compressed audio.")
+    decoded = subprocess.run([decoder, "-v", "error", "-nostdin", "-i",
+                              os.path.abspath(path), "-ac", "1", "-ar", "48000",
+                              "-f", "f32le", "-"], capture_output=True)
+    if decoded.returncode or not decoded.stdout:
+        raise ValueError("Cannot decode audio. Try a PCM WAV.")
+    return np.frombuffer(decoded.stdout, "<f4"), 48000
 
 
 def average_spectrum(x, sr):
@@ -293,7 +303,8 @@ def average_cycle(x, sr):
         pos = centres[i] - K * T / 2 + np.arange(K * P) * (T / P)
         if pos[0] < 0 or pos[-1] >= len(x) - 1:
             continue
-        seg = np.interp(pos, np.arange(len(x)), x)
+        left = pos.astype(int)
+        seg = x[left] + (pos - left) * (x[left + 1] - x[left])
         cyc = seg.reshape(K, P).mean(axis=0)          # its own periods, averaged
         C = np.fft.rfft(cyc)[:CYCLE_HARMONICS + 1]
         C[0] = 0.0
@@ -320,6 +331,51 @@ def average_cycle(x, sr):
     table = np.fft.irfft(full, P)
     table /= max(np.abs(table).max(), 1e-12)
     return dict(f0=float(fm), table=table, coherence=coherence, atoms=len(A))
+
+
+def harmonic_grains(x, sr):
+    """Pool overlapping grains at four octave-spaced durations into one cycle.
+
+    Each grain supplies power at the nearest harmonic of a fixed 150 Hz
+    reference. Retain the phase of each band's strongest contribution.
+    Match the browser's grain positions, weighting and phase convention.
+    """
+    energy = np.zeros(CYCLE_HARMONICS + 1)
+    strongest_bin = np.zeros_like(energy)
+    phase = np.zeros_like(energy)
+    for size in (1024, 2048, 4096, 8192):
+        window = np.hanning(size)
+        count = min(512, max(1, int(np.ceil(len(x) * 2 / size))))
+        padded = np.pad(x, size // 2)
+        bands = np.floor(np.arange(size // 2 + 1) * sr / (size * 150) + .5).astype(int)
+        bins = np.flatnonzero((bands >= 1) & (bands <= CYCLE_HARMONICS))
+        valid_bands = bands[bins]
+        for frame in range(count):
+            start = int((frame + .5) * len(x) / count)
+            grain = padded[start:start + size] * window
+            spectrum = np.fft.rfft(grain) / size
+            power = np.abs(spectrum) ** 2
+            energy += np.bincount(valid_bands, weights=power[bins],
+                                  minlength=len(energy)) / count
+            peaks = bins[power[bins] > strongest_bin[valid_bands]]
+            for k in peaks:
+                band = bands[k]
+                if power[k] > strongest_bin[band]:
+                    strongest_bin[band] = power[k]
+                    phase[band] = np.angle(spectrum[k])
+    if not energy.any():
+        raise ValueError("No usable audio in the grains")
+    energy[1] = max(energy[1], .36 * energy.max())
+    return np.sqrt(energy) * np.exp(1j * phase)
+
+
+def grain_table(coefficients, hz, rate):
+    """Keep the waveform periodic and drop harmonics above the device band."""
+    limit = min(CYCLE_HARMONICS, int(.47 * rate / hz))
+    if limit < 1:
+        raise ValueError("Pitch exceeds the audio device's range")
+    wave = np.fft.irfft(coefficients[:limit + 1], n=CYCLE_P)
+    return wave / np.max(np.abs(wave))
 
 
 def render_cycle(table, f, sr, seconds):
@@ -356,7 +412,7 @@ def analyze(path, lo=None, hi=None):
     return dict(name=os.path.basename(path), seconds=len(x) / sr, frames=used,
                 source_hz=f, note=note_name(f), drive_hz=drive,
                 chord=chord(avg, sr, lo) if lo else None, cycle=cyc,
-                avg=avg, sr=sr)
+                avg=avg, sr=sr, grains=harmonic_grains(x, sr))
 
 
 def refold(r, lo):
