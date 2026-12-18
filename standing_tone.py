@@ -369,6 +369,23 @@ def harmonic_grains(x, sr):
     return np.sqrt(energy) * np.exp(1j * phase)
 
 
+def mirror_cycle(x):
+    """The whole recording as one cycle: its loudness from start to end, then
+    the same shape upside down (a push, then the matching pull). Returns the
+    cycle's harmonics, as `harmonic_grains` does, for `grain_table`."""
+    n = max(1, len(x) // 512)
+    blocks = np.asarray(x, dtype=float)[:len(x) // n * n].reshape(-1, n)
+    shape = np.sqrt((blocks ** 2).mean(axis=1))
+    half = 1024                # finer than the 64 harmonics kept, so none alias
+    shape = np.interp(np.linspace(0, 1, half, endpoint=False),
+                      np.linspace(0, 1, len(shape), endpoint=False), shape)
+    bins = np.fft.rfft(np.r_[shape, -shape])[:CYCLE_HARMONICS + 1]
+    bins[0] = 0.0
+    if not np.abs(bins).max() > 0:
+        raise ValueError("No usable audio in the recording")
+    return bins / np.abs(bins).max()
+
+
 def grain_table(coefficients, hz, rate):
     """Keep the waveform periodic and drop harmonics above the device band."""
     limit = min(CYCLE_HARMONICS, int(.47 * rate / hz))
@@ -412,7 +429,8 @@ def analyze(path, lo=None, hi=None):
     return dict(name=os.path.basename(path), seconds=len(x) / sr, frames=used,
                 source_hz=f, note=note_name(f), drive_hz=drive,
                 chord=chord(avg, sr, lo) if lo else None, cycle=cyc,
-                avg=avg, sr=sr, grains=harmonic_grains(x, sr))
+                avg=avg, sr=sr, grains=harmonic_grains(x, sr),
+                mirror=mirror_cycle(x))
 
 
 def refold(r, lo):

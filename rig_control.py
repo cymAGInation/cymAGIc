@@ -6,6 +6,7 @@ when the finder starts; a request that comes from a web browser (it carries
 an Origin header) is refused, so no web page can drive the speaker.
 
     GET  /state      what the finder is doing and reading right now (JSON)
+    GET  /frame.jpg  the latest camera picture (a few a second; dish_live.py shows it)
     POST /command    {"cmd": "find", "hz": 45}   go to a frequency and find resonance
                      {"cmd": "fractal", "hz": 93, "wave": "..."}  find with a harmonic carrier
                      {"cmd": "stop"}             stop the search, tone off
@@ -54,12 +55,13 @@ def decode_wave(encoded):
 
 
 class ControlServer:
-    def __init__(self, port=8765, control_file=CONTROL_FILE):
+    def __init__(self, port=8775, control_file=CONTROL_FILE):
         self.port = int(port)
         self.control_file = control_file
         self.token = secrets.token_hex(16)
         self.commands = queue.Queue()
         self._state = {"starting": True}
+        self._frame = None
         self._lock = threading.Lock()
         self._n = 0
         server = self
@@ -99,8 +101,19 @@ class ControlServer:
                 if self.path.rstrip("/") == "/state":
                     with server._lock:
                         self._reply(dict(server._state))
+                elif self.path.rstrip("/") == "/frame.jpg":
+                    with server._lock:
+                        jpg = server._frame
+                    if jpg is None:
+                        self._deny(404, "no camera picture yet")
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(jpg)))
+                    self.end_headers()
+                    self.wfile.write(jpg)
                 else:
-                    self._deny(404, "GET /state")
+                    self._deny(404, "GET /state or /frame.jpg")
 
             def do_POST(self):
                 if not self._allowed():
@@ -167,6 +180,11 @@ class ControlServer:
     def publish(self, state):
         with self._lock:
             self._state = state
+
+    def publish_frame(self, jpg):
+        """The latest camera picture, already JPEG-encoded."""
+        with self._lock:
+            self._frame = jpg
 
     def pending(self):
         """Commands waiting, oldest first (the finder's loop takes them)."""

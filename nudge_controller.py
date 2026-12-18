@@ -2037,6 +2037,7 @@ class NeuralNudger(NudgeController):
         # Each visit learns its own way back: the water may have changed
         # since this frequency was last visited (live results only).
         self._still_at = self._flat_at = self._return = None
+        self._win = None
         self._count("visit")
         known = self.dishmap.best_known() if self.dishmap is not None else None
         if known is not None:
@@ -3053,7 +3054,126 @@ class NeuralNudger(NudgeController):
             return 0.0
         if st is None or not base or definition < self._formed_mark() or st >= base:
             return 0.0
+        # The standing reading flickers around its mark on a good pattern too.
+        # 2026-12-18, 36.9 Hz: locked at 0.2204 for two minutes, definition
+        # steady, motion 3-5%, the picture 4-17% changed over 4 s; standing
+        # read 0.40-0.59 and released it. A pattern that really reshapes
+        # itself changes the picture over seconds, so that must agree.
+        slow = getattr(self, "morph", None)
+        if slow is not None and slow < self.RESHAPING:
+            return 0.0
         return min(1.0, (base - st) / base)
+
+    RESHAPING = 0.20       # picture changed this much over 4 s: forming or reshaping (36.9 Hz: 22-76%)
+
+    # The window (2026-12-18). Going up, a pattern grows at one drive; coming
+    # down, it lives on until a lower one. At 36.9 Hz it grew near 0.235 and
+    # died near 0.200, six times round, because every answer with motion
+    # lowered the drive, and every change of drive stirs the water for a few
+    # answers (12-18% motion, against 4-6% once left alone). So: keep notes on
+    # what each drive did, judge a drive only once its water has stopped
+    # calming, stay where it goes still, and after a death go to the middle of
+    # the two edges. Both edges are read off the water, this visit only.
+    _win = None
+
+    def _window_step(self, definition, step):
+        """(target, reason) while a grown pattern is up, or on the way back to
+        where it grew; None leaves the answer to the usual rules."""
+        mx, amp, mark = self._last_motion_x, self.current_amp, self._formed_mark()
+        w = self._win
+        if w is None or w["freq"] != self.freq:
+            w = self._win = {"freq": self.freq, "flat": None, "on": False, "level": 0.0,
+                             "grew": None, "died": None, "aim": None, "at": amp,
+                             "motion": [], "tried": {}, "last": None, "low": 0, "wild": 0,
+                             "chosen": False}
+        if abs(amp - w["at"]) > 1e-6:
+            w["at"], w["motion"] = amp, []
+        w["motion"].append(float(mx))
+        last, w["last"] = w["last"], definition
+        rising = last is not None and definition >= last + self.GROWING_BY
+
+        def regrow():
+            g = w["grew"]
+            if g is None or w["died"] is None or amp >= g - 1e-9:
+                return None
+            up = min(g, amp + max(step, min(0.5 * (g - amp), 0.06 * amp)))
+            return up, f"the pattern grew at {g:.4f} before; going back up to it"
+
+        if not w["on"]:
+            if definition < mark and mx <= self.STILL_X:
+                w["flat"] = definition if w["flat"] is None else min(w["flat"], definition)
+            # Grown = it was flat water here this visit, and the reading has
+            # at least doubled since. Rings that merely read high don't count.
+            if (definition < mark or w["flat"] is None or definition < 2.0 * w["flat"]
+                    or mx >= self.MOVING_X):
+                return None if (rising or definition >= mark or mx >= self.MOVING_X) else regrow()
+            w.update(on=True, level=definition, grew=amp, low=0, wild=0, aim=None)
+            if w["died"] is not None and w["died"] >= amp:
+                w["died"], w["tried"] = None, {}        # the water has moved on
+            self._count("formed")
+            if w["died"] is not None:
+                w["aim"] = 0.5 * (w["died"] + amp)
+                return amp, (f"pattern grew at {amp:.4f}; it died at {w['died']:.4f}, "
+                             f"so the middle, {w['aim']:.4f}, is safest")
+            return amp, f"pattern grew at {amp:.4f}; leaving it alone to finish and calm down"
+
+        # The pattern is up. Has it died?
+        if definition >= mark:
+            w["level"], w["low"] = 0.7 * w["level"] + 0.3 * definition, 0
+        elif mx <= self.STILL_X and definition < 0.7 * w["level"]:
+            w["low"] += 1
+            if definition < 0.5 * w["level"] or w["low"] >= 2:
+                w["died"] = amp if w["died"] is None else max(w["died"], amp)
+                w["on"], w["aim"], w["chosen"] = False, None, False
+                w["flat"] = definition
+                self._full_at = self._still_at = self._fixed_lock = None
+                if w["grew"] is not None and w["grew"] <= w["died"]:
+                    w["grew"] = None
+                back = regrow()
+                return (back[0] if back else amp + step,
+                        f"the pattern died at {amp:.4f}, so that is too low; "
+                        + (back[1] if back else "climbing to grow it again"))
+        if mx >= self.MOVING_X:
+            w["wild"] += 1
+            if w["wild"] >= 2:
+                w["on"] = False                      # really shaken apart: the usual rules lower
+                return None
+        else:
+            w["wild"] = 0
+        self._edge = (self.freq, amp)                # a lock may form on a grown pattern here
+        if rising:
+            return amp, f"still growing (def {last:.2f} -> {definition:.2f}); leaving it alone"
+        if w["aim"] is not None and abs(w["aim"] - amp) > 1e-6:
+            d = w["aim"] - amp
+            target = amp + max(-0.03 * amp, min(0.03 * amp, d))
+            return target, f"easing to {w['aim']:.4f}"
+        m = w["motion"]
+        now3 = sum(m[-3:]) / len(m[-3:])
+        if now3 <= self.STILL_X:
+            return amp, f"still here ({now3:.0%}); staying"
+        if len(m) < 6 or now3 < sum(m[-6:-3]) / 3.0 - 0.005:
+            return amp, f"motion {now3:.0%} right after a change is expected; waiting for it to calm"
+        # It has had its chance and stays this restless.
+        if w["chosen"]:
+            return amp, f"stillest place found ({now3:.0%} motion); staying"
+        w["tried"][round(amp, 4)] = now3             # note it, reason on
+        lo, hi, n = w["died"], w["grew"], len(w["tried"])
+        new = []
+        if lo is not None:
+            new = [a for a in (lo + q * (hi - lo) for q in (0.5, 0.7, 0.3))
+                   if all(abs(a - t) > 0.1 * (hi - lo) for t in w["tried"])]
+        elif n < 4 and now3 <= min(w["tried"].values()) + 0.02:
+            new = [max(self.amp_min, 0.97 * amp)]    # no bottom edge known: a little lower
+        if new:
+            w["aim"] = new[0]
+            why = f"stays at {now3:.0%} motion here; trying {new[0]:.4f}"
+        else:
+            live = {a: v for a, v in w["tried"].items() if lo is None or a > lo}
+            w["aim"] = min(live, key=live.get) if live else 0.5 * (lo + hi)
+            w["chosen"] = True
+            why = f"tried {n} drives; {w['aim']:.4f} was the stillest, so staying there"
+        d = w["aim"] - amp
+        return amp + max(-0.03 * amp, min(0.03 * amp, d)), why
 
     # The way back after an overshoot (2026-11-24, 30 Hz: a still pattern at
     # 0.230, motion from 0.246, and the motion-sized drops slid it to the
@@ -3064,6 +3184,8 @@ class NeuralNudger(NudgeController):
     _return = None         # the way back to it while the water settles, or None
     _tally_by = None       # this run's score per frequency (see _count)
     _visit = None          # what this visit has done so far
+    _def_last = None       # (freq, definition) of the previous answer: is the pattern still growing?
+    GROWING_BY = 0.05      # definition up this much since the last answer = still forming
 
     TALLY_KEYS = ("visits", "formed", "locked", "lost", "over", "back")
 
@@ -3124,6 +3246,16 @@ class NeuralNudger(NudgeController):
         if moving:
             return
         if definition < self._formed_mark():
+            s = self._still_at
+            if (s is not None and s[0] == self.freq and abs(self.current_amp - s[1]) < 1e-9
+                    and self._return is None):
+                # Back at the remembered still drive, settled, and the water
+                # there now shows no pattern: it is not the pattern's place
+                # any more. On 12-13 at 42 Hz 0.1124 was kept from an earlier
+                # def 0.58 while it read rings (def 0.26); each time the
+                # Faraday waves began at ~0.138 it leapt back to 0.1124, the
+                # waves died, and it climbed again (overshot 8, locked 0).
+                self._still_at = None
             if self._last_motion_x is not None and self._last_motion_x <= self.STILL_X:
                 f = self._flat_at
                 if f is None or f[0] != self.freq or self.current_amp >= f[1] - 1e-9:
@@ -3313,7 +3445,12 @@ class NeuralNudger(NudgeController):
                       f"its floor at {self.freq:.0f} Hz is {lf[1]:.4f}")
         floor = (self._floor_at[1] if self._floor_at is not None and self._floor_at[0] == self.freq
                  else None)
-        back = self._return_to_still(now, definition, moving, step)
+        back = self._window_step(definition, step)
+        if back is not None:
+            self._return = self._lowered_from = None
+            self._flat_careful, self._flat_raises = True, 0
+        else:
+            back = self._return_to_still(now, definition, moving, step)
         if back is not None:
             target, reason = back
             self._low_since, self._low_count = None, 0
@@ -3326,7 +3463,33 @@ class NeuralNudger(NudgeController):
                       f"def {definition:.2f} still {stillness:.2f} motion {self._last_motion_x:.0%}")
             self._apply(target, now)
             return True
-        if moving:
+        # Is the pattern still growing? Above onset a Faraday pattern takes
+        # tens of seconds to grow, and while it grows the picture changes,
+        # which reads as motion. On 12-13 at 42 Hz definition rose answer by
+        # answer (0.27 0.31 0.40 0.54 0.71 0.86 0.94) while every answer
+        # lowered the drive "for motion"; by the time it had grown and gone
+        # still the drive was at its floor and the pattern died, 4 times. So
+        # while definition is rising, the water has not finished answering.
+        last, self._def_last = self._def_last, (self.freq, definition)
+        growing = (moving and last is not None and last[0] == self.freq
+                   and definition >= last[1] + self.GROWING_BY
+                   and self._last_motion_x < self.MOVING_X)
+        if growing:
+            direction, reason = 0, f"growing (def {last[1]:.2f} -> {definition:.2f}); holding while it forms"
+            self._low_since, self._low_count = None, 0
+            self._flat_careful, self._flat_raises = True, 0
+        elif (moving and definition < self._formed_mark()
+                and self.STILL_X < self._last_motion_x < self.MOVING_X):
+            # No pattern yet, and the water only wobbles: that is the rings
+            # and the wall's waves, not a pattern being shaken apart. On
+            # 2026-12-17 at 42.1 Hz each small raise stirred 10-13% motion,
+            # each was taken back, and the drive sat at 0.118-0.124 (rings)
+            # for many minutes; the pattern needs more. So keep climbing in
+            # small steps until it forms; thrashing still lowers.
+            direction, reason = 1, "no pattern yet, only a wobble; raising"
+            self._low_since, self._low_count = None, 0
+            self._flat_careful, self._flat_raises = True, 0
+        elif moving:
             # The drop is sized to what it sees: barely over still is a touch
             # of the knob (1%), thrashing is a real turn (up to 10%). Raises
             # stay small: motion jumps suddenly just above a small step up.

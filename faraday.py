@@ -172,6 +172,12 @@ class FaradayReader:
         self._curve = None          # readings at the old scale were of other bands
         return True
 
+    def after_reload(self):
+        """Live reload into a running finder: the energies filed before 12-14
+        counted the rings' light in the Faraday band; start the curve again."""
+        self._curve = None
+        self.smooth = None
+
     def _full_size(self, drive_hz, amplitude, energy, mixed):
         """File this reading, and return the energy that counts as full at
         this frequency (see DEFINITION above), or None with nothing to go on."""
@@ -245,7 +251,11 @@ class FaradayReader:
         base = self.nominal * self.scale_k
         caught = sum(self._parts(excess, drive_hz, base))
         noise = sum(self._parts(self.silent_profile, drive_hz, base))
-        if amplitude > 0 and not mixed and caught > 4.0 * noise:
+        # The ruler is read off the Faraday pattern only: while the edge waves
+        # carry more (rings below the threshold, 42 Hz on 12-14), the comb
+        # slid until its Faraday band sat on them (0.253 -> 0.29-0.32 mm/px).
+        f0, e0 = self._parts(excess, drive_hz, base)
+        if amplitude > 0 and not mixed and caught > 4.0 * noise and f0 >= e0:
             best = max(tries)[1]
             self.scale_k = float(np.clip(self.scale_k * best ** 0.03, 0.75, 1.25))
         mm_per_px = self.nominal * self.scale_k
@@ -255,14 +265,25 @@ class FaradayReader:
         self.smooth = now if self.smooth is None else self.smooth + self.SMOOTH * (now - self.smooth)
         far, edg, n_far, n_edg = self.smooth
         share = far / (far + edg + n_far + n_edg + 1e-12)
-        energy = far / (n_far + 1e-12)          # the Faraday band over the silent dish
+        # KIND, since 2026-12-14: are these Faraday waves at all? Their band
+        # against the edge waves' band. Rings below the threshold put a lot of
+        # light in the Faraday band too (42 Hz, 12-14: as much as the formed
+        # pattern), but far more in their own; a formed pattern has at least
+        # as much in the Faraday band as in the edge band. So the Faraday
+        # waves count only as far as they match the edge waves.
+        kind = min(1.0, far / (edg + 1e-12))
+        energy = far / (n_far + 1e-12) * kind   # the Faraday band over the silent dish, as far as it is Faraday
         full = self._full_size(drive_hz, amplitude, energy, mixed)
-        definition = 0.0 if not full else float(np.sqrt(min(1.0, max(0.0, energy) / full)))
+        # The kind is applied again AFTER the size: the size is against the
+        # biggest this run has seen, so with only rings seen so far (12-14,
+        # 12:46) the rings were the biggest and read full; kind keeps them at
+        # what they are.
+        definition = 0.0 if not full else float(kind * np.sqrt(min(1.0, max(0.0, energy) / full)))
         spacing = mm_per_px / np.maximum(self.cyc, 1e-9)
         ok = (spacing > 1.5) & (spacing < 30.0)
         peak = float(spacing[ok][int(np.argmax(excess[ok]))]) if excess[ok].any() else None
         self.latest = dict(
-            definition=float(definition), share=float(share), full=full,
+            definition=float(definition), share=float(share), kind=float(kind), full=full,
             faraday=float(far / (n_far + 1e-12)), edge=float(edg / (n_edg + 1e-12)),
             peak_mm=peak, faraday_mm=faraday_mm(drive_hz, self.depth_mm),
             edge_mm=edge_mm(drive_hz, self.depth_mm), scale=float(mm_per_px))

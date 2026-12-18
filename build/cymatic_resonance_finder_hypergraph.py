@@ -131,6 +131,7 @@ import rig_control
 # never the finder.
 import modes
 import kinds
+import phase_view
 import live
 
 # --- Nudge controller: the finder that never stops finding. Same tick()
@@ -7938,16 +7939,27 @@ class Display:
         self.web_on = tk.BooleanVar(value=True)
         self.flow_on = tk.BooleanVar(value=True)
         self.flow_arrows = tk.BooleanVar(value=True)
+        # Knots (phase_view.py): the dish coloured by its own cycle -- each
+        # thread by when in the cycle it lights up. Over everything else when on.
+        self.returns_on = tk.BooleanVar(value=False)
         mhead = tk.Frame(self.root, bg="#12121E")
         mhead.grid(row=3, column=1)
         tk.Label(mhead, text="Masked (inferno + topology)", **tk_t).pack(side="left")
         for _txt, _var in (("Web (experimental)", self.web_on),
                            ("Flow  (red out / blue in)", self.flow_on),
-                           ("arrows", self.flow_arrows)):
+                           ("arrows", self.flow_arrows),
+                           ("Knots", self.returns_on)):
             tk.Checkbutton(mhead, text=_txt, variable=_var,
                            bg="#12121E", fg="#9FE0C8", selectcolor="#1A1A2E",
                            activebackground="#12121E", activeforeground="#9FE0C8",
                            font=("Segoe UI", 9, "bold")).pack(side="left", padx=(8, 0))
+        # Screenshot: the dish beside its cycle colours at the camera's own
+        # size, to runs/cycle/ (taken on the next frame).
+        self._cycle_shot = False
+        tk.Button(mhead, text="Screenshot", command=lambda: setattr(self, "_cycle_shot", True),
+                  bg="#CDEBD8", fg="#12401F", highlightbackground="#12121E",
+                  font=("Segoe UI", 9, "bold"), relief="flat", padx=8, pady=1,
+                  bd=0).pack(side="left", padx=(8, 0))
         tk.Label(self.root, text="Cymatic Hypergraph", **tk_t).grid(row=3, column=2)
         tk.Label(self.root, text="Persistence Barcodes", **tk_t).grid(row=5, column=0)
         tk.Label(self.root, text="Amplitude vs Stability", **tk_t).grid(row=5, column=1)
@@ -8039,7 +8051,7 @@ class Display:
         # The nodes are kept for the Flow view, which draws them over the
         # divergence instead of the inferno.
         self._topo_nodes = (h0, h1, tda_mask, smooth_f64.shape)
-        if self.flow_on.get() or self.web_on.get():
+        if self.flow_on.get() or self.web_on.get() or self.returns_on.get():
             return
         u8 = (np.clip(smooth_f64, 0, 1) * 255).astype(np.uint8)
         rgb = _INFERNO_LUT[u8]
@@ -8052,7 +8064,7 @@ class Display:
     def show_flow(self, rgb):
         """The Flow view: the divergence picture (render_flow_panel) with the
         topology's numbered nodes over it."""
-        if not self.flow_on.get() or self.web_on.get():
+        if not self.flow_on.get() or self.web_on.get() or self.returns_on.get():
             return
         img = Image.fromarray(rgb)
         nodes = getattr(self, "_topo_nodes", None)
@@ -8235,6 +8247,14 @@ class Display:
             self._save_status.set("FAILED")
             print(f"  [!] SAVE FAILED writing {name}: {e}")
 
+    def _hold_pressed(self):
+        """While an uploaded sound plays, Hold keeps the level it is at now
+        (a jump to the box's old number would lose the pattern). The box can
+        still be typed in afterwards."""
+        level = float(getattr(getattr(self, "_driver", None), "amp", 0.0) or 0.0)
+        if self.manual_hold.get() and level > 0 and (self.sound_wave or self.sound_chord):
+            self._manual_var.set(f"{level:.4f}")
+
     def _build_learner_controls(self, row):
         """The learner's controls, on their own row."""
         # ── Manual hold: take the amplitude by hand (the learner pauses and
@@ -8244,6 +8264,7 @@ class Display:
         self._manual_var = tk.StringVar(value="0.25")
         mrow = tk.Frame(row, bg="#12121E"); mrow.pack(side="left", padx=(4, 14))
         tk.Checkbutton(mrow, text="Hold", variable=self.manual_hold,
+                       command=self._hold_pressed,
                        bg="#12121E", fg="#BBBDD0", selectcolor="#1A1A2E",
                        activebackground="#12121E", activeforeground="#BBBDD0",
                        font=("Segoe UI", 10, "bold")).pack(side="right")
@@ -8439,7 +8460,7 @@ class Display:
         tk.Label(srow, text="Hz", bg="#12121E", fg="#8FA0C8",
                  font=("Segoe UI", 9)).pack(side="left", padx=(1, 6))
         self._sound_mode = tk.StringVar(value="tone")
-        menu = tk.OptionMenu(srow, self._sound_mode, "tone", "chord", "cycle", "fractal",
+        menu = tk.OptionMenu(srow, self._sound_mode, "tone", "chord", "cycle", "fractal", "mirror",
                              command=self._sound_mode_changed)
         menu.configure(bg="#12121E", fg="#F5B85A", highlightthickness=0,
                        font=("Segoe UI", 9), width=7)
@@ -8456,7 +8477,8 @@ class Display:
         """Display the same one-cycle table the driver receives."""
         window = tk.Toplevel(self.root)
         self._grain_window = window
-        window.title("Harmonic fractal granulation")
+        window.title("The sound and its mirror, as one cycle" if self.sound_wave.get("mirror")
+                     else "Harmonic fractal granulation")
         canvas = tk.Canvas(window, width=440, height=210, bg="#10152d", highlightthickness=0)
         canvas.pack()
         controls = tk.Frame(window)
@@ -8683,6 +8705,21 @@ class Display:
             self.sound_wave = dict(carrier=carrier, table=table, grains=r["grains"])
             r = dict(r, drive_hz=carrier)
             self._sound_var.set(self._fit(f"Fractal {carrier:.1f} Hz · {r['name']}", 44))
+            self._show_grains()
+        elif mode == "mirror":
+            # The whole recording's loudness shape, then its inverse, as one
+            # cycle (standing_tone.mirror_cycle). Empty box = the recording's
+            # own strongest note, dropped by octaves into 40-80 Hz.
+            carrier = round(at if at is not None
+                            else standing_tone.fold(r["source_hz"], 40.0, 80.0), 1)
+            rate = getattr(self._driver, "samplerate", 44100)
+            if not math.isfinite(carrier) or carrier > .47 * rate:
+                self._sound_var.set("Pitch outside the audio device range")
+                return
+            table = standing_tone.grain_table(r["mirror"], carrier, rate)
+            self.sound_wave = dict(carrier=carrier, table=table, grains=r["mirror"], mirror=True)
+            r = dict(r, drive_hz=carrier)
+            self._sound_var.set(self._fit(f"Mirror {carrier:.1f} Hz · {r['name']}", 44))
             self._show_grains()
         elif mode == "cycle" and cyc:
             carrier = round(cyc["drive_hz"], 1)
@@ -9655,7 +9692,7 @@ def run(args):
     # scale, normalised) for the lag search; the window is sized per
     # frequency from the beat between the drive (and its f/2 subharmonic)
     # and the MEASURED frame rate -- adaptive aliasing.
-    _crop_hist = collections.deque(maxlen=13)
+    _crop_hist = collections.deque(maxlen=41)
     _morph_hist = collections.deque(maxlen=200)  # (time, blurred crop, mean, contrast, drive)
     live_morph = None
     _fps_est = [30.0]
@@ -9673,9 +9710,14 @@ def run(args):
             lags.append(1 if beat < 0.3 else fps / beat)
         need = int(math.ceil(max(lags))) + 2
         # The loop samples the camera irregularly (it runs at 9-18 fps
-        # against a 30 fps camera), so keep at least a dozen frames: the
-        # search finds same-phase pairs whatever the sampling did.
-        return max(13, min(61, need)), lags
+        # against a 60 fps camera), so a frame's phase in the wave's cycle
+        # is luck: the search needs enough earlier frames that one of them
+        # caught the same phase. A dozen was too few: on 12-13 at 42 Hz a
+        # perfectly still full pattern read 9-18% "motion" and was lowered
+        # until it died. In cymatic_sim (still pattern, 60 fps camera, loop
+        # 7-12 fps) 13 frames read over 8% on 9-24% of answers, 40 frames
+        # on 0-1%; a pattern turning 3 deg/s still read over 8% on 86%.
+        return max(41, min(61, need)), lags
     if rnet is not None:
         print(f"  Reservoir : untrained detector on "
               f"({rnet.n} units, seed frozen)")
@@ -9729,6 +9771,10 @@ def run(args):
     # look-to-look spread at one drive. Watch-only, live like the modes.
     kinds_view = live.Live(lambda: kinds.Kinds(mode_view))
     _kinds_n = 0
+    # The Knots panel (phase_view.py): the last few seconds of pictures at one
+    # drive go round a loop, the water's cycle; each spot of the dish is
+    # coloured by when in that cycle it lights up. Watch-only, live like the kinds.
+    cycle_view = live.Live(lambda: phase_view.PhaseView())
     # Analysis by synthesis (synthesis.py): the surface written as a sum of
     # the dish's modes, checked by how much of the picture that formula
     # rebuilds against the same modes at the wrong size, by an analyzer that
@@ -10096,6 +10142,7 @@ def run(args):
             print(f"  Control   : off ({e})")
     _control_t = -1.0
     _snapshot_wanted = None
+    _live_frame_t = 0.0          # when the website's live picture was last handed over
     _sweep_wanted = None          # a remote sweep waiting for its frequency to take effect
     _sweep_start = None           # where a remote sweep starts (None: the sweep's own start)
 
@@ -10110,6 +10157,10 @@ def run(args):
             "fractal": (HAVE_STANDING_TONE and hasattr(rig_control, "decode_wave")
                         and not dish_conductor.enabled and word_tuner is None and pulse is None),
             "fractal_active": bool(display.sound_wave and display.sound_wave.get("remote")),
+            # where the dish sits in the full camera picture (x, y, radius in camera pixels,
+            # and the picture's size), so dish_live.py can crop its own camera reads
+            "view": [display.mask_params[0] * orig_w / PW, display.mask_params[1] * orig_h / PH,
+                     display.mask_params[2] * min(orig_w / PW, orig_h / PH), orig_w, orig_h],
             "amp_max": float(args.amp_max), "phase": str(getattr(controller, "_phase", "")),
             "locked": bool(lock.get("locked")), "lock_amp": lock.get("amp"),
             "found": bool(getattr(controller, "found", False)),
@@ -10380,6 +10431,7 @@ def run(args):
 
             ret, frame = cap.read()
             if not ret: time.sleep(0.02); continue
+            _cam_t = time.monotonic()     # when the camera handed the frame over (the cycle view's clock)
 
             disp = cv2.resize(frame, (PW, PH), interpolation=cv2.INTER_AREA)
 
@@ -10397,6 +10449,21 @@ def run(args):
                 cv2.imwrite(_snap, frame)
                 print(f"  [CONTROL] snapshot -> {_snap}")
                 _snapshot_wanted = None
+            if control is not None and t0 - _live_frame_t >= 0.05:
+                # the website's live view: the dish square, small, every frame (up to 20 a second)
+                _live_frame_t = t0
+                try:
+                    _lx, _ly = cx_d * orig_w / PW, cy_d * orig_h / PH
+                    _lr = max(r_d * min(orig_w / PW, orig_h / PH), 8.0) * 1.08
+                    _x0, _y0 = max(int(_lx - _lr), 0), max(int(_ly - _lr), 0)
+                    _sq = frame[_y0:int(_ly + _lr), _x0:int(_lx + _lr)]
+                    if _sq.size:
+                        _sq = cv2.resize(_sq, (540, 540), interpolation=cv2.INTER_AREA)
+                        _ok, _jpg = cv2.imencode(".jpg", _sq, [cv2.IMWRITE_JPEG_QUALITY, 78])
+                        if _ok:
+                            control.publish_frame(_jpg.tobytes())
+                except Exception:
+                    pass
             web_crop = dish_crop(gray, cx_d * orig_w / PW, cy_d * orig_h / PH,
                                  max(r_d * min(orig_w / PW, orig_h / PH), 8.0), res=160)
             _mixed = (second.active or bool(getattr(controller, "music_in_water", False))
@@ -10418,6 +10485,22 @@ def run(args):
                                   definition=(physics.latest or {}).get("definition"))
                 analysis.update(_pcrop, float(driver.freq), float(driver.amp), time.monotonic(),
                                 view=(cx_d, cy_d, r_d), mixed=_mixed)
+            # The cycle view keeps the dish at the camera's own size, for the
+            # Screenshot button; its panel works from a smaller copy.
+            _cgx, _cgy = cx_d * orig_w / PW, cy_d * orig_h / PH
+            _cgr = max(r_d * min(orig_w / PW, orig_h / PH), 8.0)
+            cycle_view.update(dish_crop(gray, _cgx, _cgy, _cgr, res=max(16, int(round(2 * _cgr)))),
+                              float(driver.freq), float(driver.amp), mixed=_mixed, t=_cam_t)
+            if display._cycle_shot:
+                display._cycle_shot = False
+                _H, _W = frame.shape[:2]
+                _csq = frame[int(max(_cgy - _cgr, 0)):int(min(_cgy + _cgr, _H)),
+                             int(max(_cgx - _cgr, 0)):int(min(_cgx + _cgr, _W))]
+                _shot = cycle_view.save(cv2.cvtColor(_csq, cv2.COLOR_BGR2RGB),
+                                        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                                     "runs", "cycle"),
+                                        label=f"_amp{float(driver.amp):.4f}")
+                print(f"  [CYCLE] screenshot -> {_shot}")
             # The vision needs the glints sharp: the full-resolution square
             # around the mask, not the shrunk crop (handed over as a copy).
             _fcx, _fcy = cx_d * orig_w / PW, cy_d * orig_h / PH
@@ -10958,6 +11041,18 @@ def run(args):
                     # Faraday energy did not. The energy reading stands in
                     # while the vision has no fresh look at this frequency
                     # (it does not read while music plays).
+                    # Since 2026-12-14 the physics reading only (faraday.py: the
+                    # Faraday waves' size, counted as far as they match the
+                    # edge waves): at 42 Hz the daisies read the wall's rings
+                    # as 0.95 and a full 12-arm pattern as 0.00, backwards.
+                    # The vision's cover is still logged on the [FARADAY] line.
+                    controller.answer_speed = cycle_view.speed
+                    # 2026-12-14 evening, Jeff: back to the 12-13 source. The
+                    # physics-only reading said 0.82-1.00 on flat water and wall
+                    # rings (its "full" is the most it has seen this visit), so
+                    # every climb crept in small "water responded" steps. On
+                    # 12-13 the daisies' cover with this learner held a full
+                    # 42 Hz pattern for 4 minutes.
                     _cov = getattr(vision, "cover", None)
                     if (_cov is not None and abs(_cov[1] - float(driver.freq)) < 0.05
                             and time.monotonic() - _cov[0] < 8.0):
@@ -11197,7 +11292,16 @@ def run(args):
 
             # Display
             display.show_camera(disp)
-            if display.web_on.get() and web_crop is not None:
+            if display.returns_on.get():
+                _side = min(PW, PH)
+                _ret = cycle_view.render(_side)
+                _ret_img = Image.new("RGB", (PW, PH), (18, 18, 30))
+                if _ret is not None:
+                    _ret_img.paste(Image.fromarray(_ret), ((PW - _side) // 2, (PH - _side) // 2))
+                ImageDraw.Draw(_ret_img).text((6, 4), cycle_view.status() or "",
+                                              fill=(200, 205, 225), font=_hg_font(11))
+                display._set_img(display.lbl_mask, _ret_img)
+            elif display.web_on.get() and web_crop is not None:
                 # The crop is square: fit it in the panel at its own shape
                 # (it was stretched to the camera's 16:9 into an oval).
                 _side = min(PW, PH)
@@ -11616,7 +11720,7 @@ def main():
                    help="Opt in to a full barcode JSONL file. Off by default.")
     r.add_argument("--second-tone-log", default=None,
                    help="Opt in to a second-tone JSONL file. Off by default.")
-    r.add_argument("--control-port", type=int, default=8765,
+    r.add_argument("--control-port", type=int, default=8775,      # 8765 is taken by a Claude app helper (2026-12-09)
                    help="Remote control for programs on this Mac (rig.py): 127.0.0.1\n"
                         "only, token in ~/.cymagic/control.json. 0 turns it off.")
     r.add_argument("--console-log", default="~/Downloads/cymagic_finder.log",
