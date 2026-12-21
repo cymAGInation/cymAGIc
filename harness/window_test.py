@@ -75,5 +75,43 @@ for name, grows, dies, calm in (("36.9 Hz", .235, .203, .045), ("narrow", .1225,
         good = up and deaths <= 1 and (locked > .6 or calm > .08)
         ok &= good
         print(f"  {name:8s} seed {seed}: died {deaths}x, locked {locked:.0%} of the time, ends at {amp:.4f} pattern {'up' if up else 'GONE'}  {'ok' if good else 'BAD'}")
+
+
+# 45.6 Hz, 2026-12-19: full but restless at 0.165 (definition 0.9, motion ~18%);
+# at 0.1556 it sank over several answers to calm rings (0.5, 6%), which were
+# locked. Rings fill in again only near where the pattern first grew.
+class Sinks(Water):
+    def answer(self, amp):
+        if self.amp is not None and abs(amp - self.amp) > 1e-6 and self.up:
+            self.stir = min(0.2, self.stir + 0.05)
+        self.amp = amp
+        if not self.up and amp >= self.grows:
+            self.up, self.stir, self.full = True, 0.15, 0.95 if self.bursts else 0.5     # bursts: comes up full, then sinks
+        if self.up and amp < self.dies:
+            self.up = False
+        if self.up:
+            aim = 0.5 if amp < self.thins else 0.9 if (amp >= self.fills or self.full > 0.7) else self.full
+            self.full += 0.3 * (aim - self.full)
+        d = (self.full if self.up else 0.02) + self.r.uniform(-.05, .05)
+        m = (0.05 + 0.13 * max(0.0, (self.full - 0.5) / 0.4) if self.up else 0.015) + self.stir + self.r.uniform(-.02, .02)
+        self.stir *= 0.7
+        return max(d, 0.0), (1.0 if m <= .08 else max(0., 1 - 2.5 * (m - .08))), m
+
+
+_plain = Water
+for thins, fills, bursts in ((.158, .164, 0), (.162, .165, 0), (.150, .163, 0), (.162, .165, 1), (.1668, .168, 1)):
+    for seed in range(5):
+        class Water(Sinks):
+            pass
+        Water.thins, Water.fills, Water.bursts, kept = thins, fills, bursts, []
+        _a = Water.answer
+        def seen(self, amp, _a=_a, kept=kept):
+            out = _a(self, amp); kept.append(self.full if self.up else 0.0); return out
+        Water.answer = seen
+        deaths, locked, amp, up = run(.165, .140, seed)
+        tail = sum(kept[-100:]) / 100
+        good = tail > 0.75 and deaths <= 1
+        ok &= good
+        print(f"  sinks below {thins}{' (bursts)' * bursts} seed {seed}: ends at {amp:.4f}, pattern {tail:.2f} full over the last 100 answers  {'ok' if good else 'RINGS'}")
 print("WINDOW TEST:", "passed" if ok else "FAILED")
 sys.exit(0 if ok else 1)

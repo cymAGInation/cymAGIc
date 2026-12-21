@@ -159,6 +159,15 @@ class ControlServer:
                             self._deny(400, "start must be between 0 and 1")
                             return
                         cmd["start"] = st
+                        if raw.get("low") is not None:
+                            try:
+                                low = float(raw["low"])
+                            except (TypeError, ValueError):
+                                low = -1.0
+                            if not 0.0 < low < st:
+                                self._deny(400, "low must be between 0 and start")
+                                return
+                            cmd["low"] = low
                 else:
                     cmd = {"cmd": name}
                 server._n += 1

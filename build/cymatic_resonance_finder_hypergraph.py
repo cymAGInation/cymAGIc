@@ -121,6 +121,7 @@ except ImportError:
 from organisation import OrganisationObserver
 from threshold_sweep import ThresholdSweep
 from faraday import FaradayReader
+from pattern_lines import PatternLines
 from modes import ModeAnalyzer
 import synthesis
 import live_fit
@@ -7477,6 +7478,81 @@ def render_freq_ranking(memory, cur_freq, w, h):
     return img
 
 
+def web_snapshot(controller, scorer, stats, smooth, tda_mask, memory, freq, live_bars, panel_st, vision, old=None,
+                 neurons=None):
+    """The numbers behind the finder's graphs, for the website to draw live."""
+    import base64
+    r3 = lambda x: None if x is None else round(float(x), 4)
+    out = {"t": time.time(), "freq": r3(freq)}
+    # amplitude vs stability
+    res = list(getattr(controller, "results", []) or [])[-120:]
+    proved = getattr(controller, "confirmed_best", False)
+    out["chart"] = {"pts": [[r3(a), r3(sc)] for a, sc, *_ in res],
+                    "now": [r3(controller.current_amp), r3(scorer.score)],
+                    "best": r3(controller.best_amp if proved is False else (proved[0] if proved else None)),
+                    "found": bool(controller.found)}
+    # persistence barcodes: (dimension, birth, death), longest first
+    bars = []
+    for arr in ((stats or {}).get("h0"), (stats or {}).get("h1")):
+        if arr is not None and len(arr):
+            bars += [[int(a[0]), r3(a[1]), r3(a[2])] for a in arr]
+    bars.sort(key=lambda b: -(b[2] - b[1]))
+    out["bars"] = bars[:40]
+    # the masked view: the smoothed water, small, as grey levels (0-255)
+    if smooth is not None:
+        # as the finder shows it: 0..1 on the inferno scale, outside the dish dark
+        # (sent as 0; the water's own levels are 1..255)
+        g = np.asarray(smooth, dtype=np.float64)
+        g = (1 + np.clip(g, 0, 1) * 254).astype(np.uint8)
+        if tda_mask is not None and tda_mask.shape == g.shape and tda_mask.any():
+            g[~tda_mask] = 0
+            ys, xs = np.nonzero(tda_mask)          # just the dish, centred, its true shape
+            g = g[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        H, W = g.shape
+        g = cv2.resize(g, (110, max(8, round(110 * H / W))), interpolation=cv2.INTER_NEAREST)
+        out["mask"] = {"w": g.shape[1], "h": g.shape[0], "px": base64.b64encode(g.tobytes()).decode()}
+    elif old and old.get("mask"):
+        out["mask"] = old["mask"]
+    # the learner: live bars, the map of the dish, the drive and reward history
+    st = panel_st or {}
+    L = {}
+    if live_bars is not None:
+        L["def"], L["still"], L["motion"] = r3(live_bars[0]), r3(live_bars[1]), r3(live_bars[2])
+    mp = st.get("map")
+    if mp:
+        L["map"] = {"amps": [r3(x) for x in mp["amps"]], "value": [r3(x) for x in mp["value"]],
+                    "avoid": list(mp.get("avoid") or []), "target": r3(mp.get("target"))}
+    L["amps"] = [r3(x) for x in (st.get("amps") or [])][-80:]
+    L["rewards"] = [r3(x) for x in (st.get("rewards") or [])][-80:]
+    L["amp"] = r3(st.get("amp", controller.current_amp))
+    L["phase"] = st.get("phase")
+    out["learner"] = L
+    # frequency ranking
+    rows = []
+    for fb, e in memory.ranking(n=8):
+        rows.append([fb, r3(e["best_amp"]), r3(e["best_score"]), int(e.get("count", 0))])
+    out["rank"] = {"rows": rows, "locks": [[r3(f), r3(a), r3(sc)] for f, a, sc in memory.locks[-3:]]}
+    # the vision: the shapes the equation holds (Bessel modes) to redraw the water
+    try:
+        V = vision.latest or {}
+        out["vision"] = {"held": [[int(m), int(nn), r3(A), r3(ang), r3(k), r3(sh)]
+                                  for m, nn, A, ang, k, sh in (V.get("held") or [])[:6]],
+                         "eq": V.get("equation"), "locked": bool(V.get("locked")),
+                         "score": V.get("score"), "R": r3(getattr(vision, "radius_mm", None))}
+    except Exception:
+        out["vision"] = None
+    # the water's live network (water_neurons.py): regional contrast, changes, readout
+    if neurons is not None and neurons.last is not None:
+        groups = np.array_split(np.arange(len(neurons.points)), 12)
+        now = neurons.last
+        out["neurons"] = {"contrast": [r3(neurons.activity[g].mean()) for g in groups],
+                          "change": [r3(neurons.flash[g].mean()) for g in groups],
+                          "out": [r3(neurons.activity.mean()), r3(neurons.flash.mean()),
+                                  r3(np.mean(neurons.flash > .1))],
+                          "fired": [r3(now - neurons.last_spike[g].max()) for g in groups]}
+    return out
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 #  Camera picker (reused)
 # ──────────────────────────────────────────────────────────────────────────────
@@ -7708,6 +7784,8 @@ def pick_camera(audio_default=None, strategy_default="learn", amp_max_default=0.
 # ──────────────────────────────────────────────────────────────────────────────
 
 class Display:
+    _web = None                       # the graphs' numbers for the website
+    _web_err = False
     def __init__(self, pw, ph, init_cx, init_cy, init_r, init_freq=120.0,
                  on_freq_change=None, on_test_midi=None):
         self.pw = pw; self.ph = ph
@@ -7984,6 +8062,7 @@ class Display:
         self.lbl_rank.pack(in_=rcol, side="top")
         self.lbl_neural = tk.Label(rcol, bg="#0A0A12", bd=0)
         self.lbl_neural.pack(side="top", pady=(3, 0))
+        threading.Thread(target=self._publish_panels, daemon=True).start()
 
         # --- MUSIC control strip (live composer controls, ported from the
         # original Cymagic app's MIDI panel). Wired to the composers by
@@ -8012,6 +8091,10 @@ class Display:
         # ranking as a compact strip, the neural diagram beneath it. Placeholders
         # must use those sizes or the column (and the window) grows.
         self.rank_h = 108
+        from water_neurons import WaterNeurons
+        self.water_neurons = WaterNeurons(model_readout=True)
+        self.lbl_neural.configure(cursor="hand2")
+        self.lbl_neural.bind("<Button-1>", self.water_neurons.toggle)
         self.neural_w = pw
         self.neural_h = max(150, ph - self.rank_h - 6)
         self._set_img(self.lbl_rank, Image.new("RGB", (pw, self.rank_h), "#1A1A2E"))
@@ -8029,6 +8112,41 @@ class Display:
     def _set_img(label, pil_img):
         ph = ImageTk.PhotoImage(pil_img)
         label.configure(image=ph); label._ph = ph
+        label._pil = pil_img            # the website's small copies are made from this
+
+    # The website shows these graphs small beside the live dish (dish_live.py
+    # serves ~/.cymagic/panels). Written off the Tk thread, every few seconds.
+    PANELS = (("mask", "lbl_mask"), ("learner", "lbl_hg"), ("barcodes", "lbl_bars"),
+              ("stability", "lbl_chart"), ("ranking", "lbl_rank"), ("redraw", "lbl_neural"))
+
+    def _publish_panels(self):
+        folder = os.path.expanduser("~/.cymagic/panels")
+        last = {}
+        while True:
+            time.sleep(1)
+            try:
+                os.makedirs(folder, exist_ok=True)
+                web = self._web
+                if web is not None and web is not last.get("web"):
+                    last["web"] = web
+                    path = os.path.join(folder, "finder.json")
+                    with open(path + ".new", "w") as fh:
+                        json.dump(web, fh, separators=(",", ":"))
+                    os.replace(path + ".new", path)
+                last["n"] = last.get("n", 0) + 1
+                for name, attr in (self.PANELS if last["n"] % 3 == 0 else ()):
+                    img = getattr(getattr(self, attr, None), "_pil", None)
+                    if img is None or last.get(name) is img:
+                        continue
+                    last[name] = img
+                    small = img.convert("RGB").copy()
+                    small.thumbnail((640, 640))
+                    path = os.path.join(folder, name + ".jpg")
+                    small.save(path + ".new", "JPEG", quality=82)
+                    os.replace(path + ".new", path)   # a visitor never gets half a picture
+            except Exception as e:                    # never let this touch the finder
+                print(f"  [PANELS] {e}")
+                time.sleep(30)
 
     def show_camera(self, frame_bgr):
         h, w = frame_bgr.shape[:2]
@@ -9753,6 +9871,7 @@ def run(args):
     dish_mm0 = float(getattr(args, "dish_mm", None) or load_prefs().get("dish_mm") or 40.0)
     # Live, like the modes: saving faraday.py moves this onto the new code
     # without a restart, keeping the silent dish and what it has learned.
+    pat_lines = PatternLines()
     physics = live.Live(lambda: FaradayReader(dish_mm=dish_mm0,
                                               depth_mm=float(getattr(args, "depth_mm", None) or 5.0)))
     # The mode analysis (modes.py): which solutions of the wave equation the
@@ -9966,6 +10085,7 @@ def run(args):
     panel_cost, frame_spare = 0.0, 0.0
     frame_rate, topo_rate, panel_rate, bars_rate = RateMeter(), RateMeter(), RateMeter(), RateMeter()
     panel_img, panel_st = None, None
+    t_web = 0.0
     features_now, features_silent = None, None    # the learner's second opinion on "is there a pattern"
     neural_blank = False
     live_motion = None
@@ -10144,6 +10264,7 @@ def run(args):
     _snapshot_wanted = None
     _live_frame_t = 0.0          # when the website's live picture was last handed over
     _sweep_wanted = None          # a remote sweep waiting for its frequency to take effect
+    _sweep_low = None             # and how far down it eases, whatever the pattern does
     _sweep_start = None           # where a remote sweep starts (None: the sweep's own start)
 
     def _control_state():
@@ -10210,7 +10331,7 @@ def run(args):
                             display.set_freq_display(_cmd["hz"])
                             display._on_find(True)
                         _sweep_wanted = _cmd["hz"]
-                        _sweep_start = _cmd.get("start")
+                        _sweep_start, _sweep_low = _cmd.get("start"), _cmd.get("low")
                     elif _cmd["cmd"] == "sweep_off":
                         _sweep_wanted = None
                         display.sweep_on.set(False)
@@ -10475,6 +10596,8 @@ def run(args):
                                     (float(driver.freq), cx_d, cy_d, r_d), mixed=_mixed)
             _pcrop = dish_crop(gray, cx_d * orig_w / PW, cy_d * orig_h / PH,
                                max(r_d * min(orig_w / PW, orig_h / PH), 8.0), res=FaradayReader.RES)
+            pat_lines.update(gray, cx_d * orig_w / PW, cy_d * orig_h / PH,
+                         max(r_d * min(orig_w / PW, orig_h / PH), 8.0), float(driver.freq), time.monotonic())
             if _pcrop is not None:
                 physics.update(_pcrop, float(driver.freq), float(driver.amp),
                                view=(cx_d, cy_d, r_d), mixed=_mixed)
@@ -10755,8 +10878,9 @@ def run(args):
                 sweep = ThresholdSweep(controller_freq, out_dir=os.path.join(
                     os.path.dirname(os.path.abspath(__file__)), "recordings"),
                     still_x=getattr(controller, "STILL_X", None),
-                    **({"start": _sweep_start} if _sweep_start else {}))
-                _sweep_start = None
+                    **({"start": _sweep_start} if _sweep_start else {}),
+                    **({"low": _sweep_low} if _sweep_low else {}))
+                _sweep_start = _sweep_low = None
             elif sweep is not None and (not display.sweep_on.get()
                                         or abs(controller_freq - sweep.freq) >= 0.05):
                 sweep.stop("Sweep switched off" if not display.sweep_on.get()
@@ -10873,9 +10997,9 @@ def run(args):
                               f"strength {_dv[2]:.3f}  ({_dv[3]} frames)")
                     _ph = physics.latest
                     if _ph is not None:
-                        _cv = getattr(vision, "cover", None)
+                        _ln = pat_lines.latest
                         print(f"  [FARADAY] {controller_freq:.1f}Hz amp={amp:.4f}  "
-                              f"cover {'-' if _cv is None else format(_cv[2], '.2f')}  definition {_ph['definition']:.2f}  "
+                              f"lines {'-' if _ln is None else format(_ln['definition'], '.2f')}  definition {_ph['definition']:.2f}  "
                               f"faraday {_ph['faraday']:.1f}x  edge {_ph['edge']:.1f}x  "
                               f"bands {'-' if _ph['peak_mm'] is None else format(_ph['peak_mm'], '.1f')}mm "
                               f"(Faraday {_ph['faraday_mm'] / 2:.1f} edge {_ph['edge_mm'] / 2:.1f})  "
@@ -11035,29 +11159,15 @@ def run(args):
                     # The divergence view's standing reading, for the carrier
                     # and the lock: a formed pattern that does not stand is
                     # moving, whatever the frame motion says.
-                    # Definition = how much of the water the pattern fills,
-                    # from the vision's daisies (live_fit.LiveFit.cover): it
-                    # read Jeff's pictures as he did on 12-08, where the
-                    # Faraday energy did not. The energy reading stands in
-                    # while the vision has no fresh look at this frequency
-                    # (it does not read while music plays).
-                    # Since 2026-12-14 the physics reading only (faraday.py: the
-                    # Faraday waves' size, counted as far as they match the
-                    # edge waves): at 42 Hz the daisies read the wall's rings
-                    # as 0.95 and a full 12-arm pattern as 0.00, backwards.
-                    # The vision's cover is still logged on the [FARADAY] line.
+                    # Definition = is there a pattern, from its own fine lines
+                    # (pattern_lines.py, 2026-12-19). Never the vision's daisies:
+                    # they read full patterns as 0.02-0.1 and rings as up to 0.95,
+                    # and the carrier hunted for water it already had.
                     controller.answer_speed = cycle_view.speed
-                    # 2026-12-14 evening, Jeff: back to the 12-13 source. The
-                    # physics-only reading said 0.82-1.00 on flat water and wall
-                    # rings (its "full" is the most it has seen this visit), so
-                    # every climb crept in small "water responded" steps. On
-                    # 12-13 the daisies' cover with this learner held a full
-                    # 42 Hz pattern for 4 minutes.
-                    _cov = getattr(vision, "cover", None)
-                    if (_cov is not None and abs(_cov[1] - float(driver.freq)) < 0.05
-                            and time.monotonic() - _cov[0] < 8.0):
-                        controller.faraday = float(_cov[2])
-                    else:
+                    _ln = pat_lines.latest
+                    if not _mixed and _ln is not None and _ln["hz"] == float(driver.freq) and time.monotonic() - _ln["t"] < 8.0:
+                        controller.faraday = _ln["definition"]
+                    else:                       # music in the water, or no look yet
                         controller.faraday = (physics.latest["definition"]
                                               if physics.latest is not None else None)
                     controller.flow_strength = (_div_reading.now[2] if _div_reading is not None
@@ -11337,6 +11447,10 @@ def run(args):
                                     tda_mask=tda_mask)
 
             now = time.perf_counter()
+            display.water_neurons.update(tda_gray, m_cx, m_cy, m_r, now)
+            if display.water_neurons.visible and now - display.water_neurons.rendered >= 0.1:
+                display.show_neural(display.water_neurons.render(
+                    display.neural_w, display.neural_h, now))
             if now - t_chart >= CHART_DT:
                 # The green line is what has been measured and proved, not where
                 # the search is heading. Strategies with no such idea show theirs.
@@ -11388,7 +11502,9 @@ def run(args):
             # not the hypergraph canvas, and it costs one small image.)
             # With no harmony it is one line of text, so once is enough.
             _neural_on = args.midi_mode == "harmony"
-            if _neural_on:
+            if display.water_neurons.visible:
+                pass
+            elif _neural_on:
                 if now - t_neural >= NEURAL_DT:
                     display.show_neural(render_neural_panel(harmonic, display.neural_w, display.neural_h))
                     t_neural = now
@@ -11398,6 +11514,20 @@ def run(args):
                 # equation it fitted, and the equation, four times a second.
                 display.show_neural(render_vision_panel(vision, display.neural_w, display.neural_h))
                 t_neural = now
+
+            # The website draws these graphs itself from the numbers (no pictures):
+            # a snapshot once a second, written out by Display._publish_panels.
+            if now - t_web >= 1.0:
+                t_web = now
+                try:
+                    display._web = web_snapshot(controller, scorer, stats, smooth if new_tda or display._web is None else None, tda_mask,
+                                                hg_mem, state["freq"], _live, panel_st, vision,
+                                                old=display._web,
+                                                neurons=getattr(display, "water_neurons", None))
+                except Exception as _e:
+                    if not display._web_err:
+                        print(f"  [WEB] graphs: {_e}")
+                    display._web_err = True
 
             cur_freq = state["freq"]
             if controller.not_found:

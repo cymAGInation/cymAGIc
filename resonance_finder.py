@@ -2640,6 +2640,10 @@ class Display:
         # ranking as a compact strip, the neural diagram beneath it. Placeholders
         # must use those sizes or the column (and the window) grows.
         self.rank_h = 108
+        from water_neurons import WaterNeurons
+        self.water_neurons = WaterNeurons()
+        self.lbl_neural.configure(cursor="hand2")
+        self.lbl_neural.bind("<Button-1>", self.water_neurons.toggle)
         self.neural_w = pw
         self.neural_h = max(150, ph - self.rank_h - 6)
         self._set_img(self.lbl_rank, Image.new("RGB", (pw, self.rank_h), "#1A1A2E"))
@@ -3255,6 +3259,10 @@ def run(args):
                                     tda_mask=tda_mask)
 
             now = time.perf_counter()
+            display.water_neurons.update(tda_gray, m_cx, m_cy, m_r, now)
+            if display.water_neurons.visible and now - display.water_neurons.rendered >= 0.1:
+                display.show_neural(display.water_neurons.render(
+                    display.neural_w, display.neural_h, now))
             if now - t_chart >= CHART_DT:
                 display.show_chart(render_stability_chart(
                     controller.results, controller.current_amp,

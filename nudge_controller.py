@@ -3076,6 +3076,26 @@ class NeuralNudger(NudgeController):
     # the two edges. Both edges are read off the water, this visit only.
     _win = None
 
+    def _sunk(self, definition):
+        """True when the last three answers at this drive read well under the best
+        three this visit: a calm drive the pattern has paid for. Runs on every
+        answer, locked or not, so it also keeps the window's best up to date."""
+        w = self._win
+        if w is None or w["freq"] != self.freq or not w["on"]:
+            return False
+        if abs(self.current_amp - w.get("sunk_at", -1.0)) > 1e-6:
+            w["sunk_at"], w["seen"] = self.current_amp, []
+        w["seen"] = (w["seen"] + [definition])[-3:]
+        if len(w["seen"]) < 3:
+            return False
+        full, best = sum(w["seen"]) / 3.0, w.get("best")
+        if best is None or full > best[1]:
+            w["best"] = (self.current_amp, full)
+            return False
+        return full < self.WEAKER * best[1]
+
+    WEAKER = 0.75          # a pattern down to this share of its best here is sinking back to rings
+
     def _window_step(self, definition, step):
         """(target, reason) while a grown pattern is up, or on the way back to
         where it grew; None leaves the answer to the usual rules."""
@@ -3087,7 +3107,7 @@ class NeuralNudger(NudgeController):
                              "motion": [], "tried": {}, "last": None, "low": 0, "wild": 0,
                              "chosen": False}
         if abs(amp - w["at"]) > 1e-6:
-            w["at"], w["motion"] = amp, []
+            w["at"], w["motion"], w["defs"] = amp, [], []
         w["motion"].append(float(mx))
         last, w["last"] = w["last"], definition
         rising = last is not None and definition >= last + self.GROWING_BY
@@ -3140,6 +3160,35 @@ class NeuralNudger(NudgeController):
                 return None
         else:
             w["wild"] = 0
+        # A calmer drive is no better if the pattern pays for it (45.6 Hz,
+        # 2026-12-19: 0.92 at 0.1654, then 0.50 and rings at 0.1556, which
+        # were still, so it locked them). Back to where it was fullest.
+        defs = w.setdefault("defs", [])
+        defs.append(definition)
+        seen = w.get("seen") if w.get("sunk_at") == amp else None
+        seen = seen if seen and len(seen) == 3 else defs[-3:]
+        full, best = sum(seen) / len(seen), w.get("best")
+        if len(seen) >= 3 and (best is None or full > best[1]):
+            best = w["best"] = (amp, full)
+        weak = len(seen) >= 3 and best is not None and full < self.WEAKER * best[1]
+        if weak and not w["chosen"] and amp >= best[0] - 1e-6:
+            # It filled in here and then sank here: this drive is too low to keep it.
+            w["died"] = amp if w["died"] is None else max(w["died"], amp)
+            w["aim"], w["chosen"] = max(amp + step, w["grew"] or 0.0), True
+            return (min(w["aim"], amp + 0.03 * amp),
+                    f"the pattern filled in here and then sank to rings ({best[1]:.2f} -> {full:.2f}); "
+                    f"a little higher, {w['aim']:.4f}")
+        if weak and amp < best[0] - 1e-6 and (w["aim"] is None or w["aim"] <= amp + 1e-6):
+            w["died"] = amp if w["died"] is None else max(w["died"], amp)
+            w["aim"], w["chosen"], self._fixed_lock = max(best[0], w["grew"] or 0.0), True, None
+            return (min(w["aim"], amp + 0.03 * amp),
+                    f"calmer here but the pattern is sinking to rings ({best[1]:.2f} -> {full:.2f}); "
+                    f"going back up to {w['aim']:.4f}")
+        if weak and w["chosen"] and len(defs) >= 8 and amp < 1.06 * best[0]:
+            w["aim"], self._fixed_lock = amp + step, None      # it needs a little more to fill in again
+            return w["aim"], f"not filled in again yet ({full:.2f} of {best[1]:.2f}); a little more"
+        if weak and w["chosen"] and len(defs) >= 8 and amp >= 1.06 * best[0]:
+            w["best"] = (amp, full)                  # it will not fill in again: this is the water's best now
         self._edge = (self.freq, amp)                # a lock may form on a grown pattern here
         if rising:
             return amp, f"still growing (def {last:.2f} -> {definition:.2f}); leaving it alone"
@@ -3157,6 +3206,7 @@ class NeuralNudger(NudgeController):
         if w["chosen"]:
             return amp, f"stillest place found ({now3:.0%} motion); staying"
         w["tried"][round(amp, 4)] = now3             # note it, reason on
+        w.setdefault("full", {})[round(amp, 4)] = full
         lo, hi, n = w["died"], w["grew"], len(w["tried"])
         new = []
         if lo is not None:
@@ -3168,7 +3218,8 @@ class NeuralNudger(NudgeController):
             w["aim"] = new[0]
             why = f"stays at {now3:.0%} motion here; trying {new[0]:.4f}"
         else:
-            live = {a: v for a, v in w["tried"].items() if lo is None or a > lo}
+            live = {a: v for a, v in w["tried"].items() if (lo is None or a > lo)
+                    and (best is None or w["full"].get(a, 1.0) >= self.WEAKER * best[1])}
             w["aim"] = min(live, key=live.get) if live else 0.5 * (lo + hi)
             w["chosen"] = True
             why = f"tried {n} drives; {w['aim']:.4f} was the stillest, so staying there"
@@ -3628,6 +3679,14 @@ class NeuralNudger(NudgeController):
         Missing measurements do not count as evidence of loss.
         """
         lock = self._fixed_lock
+        if teach is not None and self._sunk(teach[0]):
+            if lock is not None:
+                if lock["locked"]:
+                    if self.verbose:
+                        print("  === LOCK RELEASED: still, but the pattern has sunk toward rings ===")
+                    self._count("lost")
+                self._fixed_lock = self._hold = None
+            return False                        # the carrier takes it back up (_window_step)
         formed = teach is not None and (
             teach[0] >= self.FORMED[1]
             or (getattr(self, "faraday", None) is not None and self._at_edge()

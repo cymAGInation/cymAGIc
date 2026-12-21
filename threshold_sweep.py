@@ -44,10 +44,16 @@ class ThresholdSweep:
     SILENT_Z = 3.0       # "responds": the line reading this many silent SDs above silent
     STILL_X = 0.08       # frame motion (fraction of contrast) at or below this is still
 
-    def __init__(self, freq, start=0.06, top=0.6, fine=None, still_x=None,
+    def __init__(self, freq, start=0.06, low=None, top=0.6, fine=None, still_x=None,
                  out_dir=None, clock=time.monotonic, verbose=True):
         self.freq = float(freq)
         self.start, self.top = float(start), float(top)
+        # low: jump to `start` so the pattern grows at once, then ease down in 2%
+        # steps all the way to `low`, whatever the pattern does on the way
+        # (2026-12-19: 45.5 Hz on 12-15 was at its best far below where it grew).
+        self.low = None if low is None else float(low)
+        if self.low is not None and not fine:
+            self.FINE = 1.02
         if fine:
             self.FINE = 1.0 + float(fine)
         if still_x:
@@ -192,7 +198,8 @@ class ThresholdSweep:
             # also reads under the physics mark; on 12-04 two moving levels
             # counted as silent and ended the sweep before the way down.
             self.gone = self.gone + 1 if (settled and not responds and not moving) else 0
-            if self.gone >= 2 or self.amp / self.FINE < self.start:
+            if (self.amp / self.FINE < self.low if self.low is not None
+                    else self.gone >= 2 or self.amp / self.FINE < self.start):
                 self.phase = "DONE"
                 self.amp = 0.0
                 if self.verbose:
