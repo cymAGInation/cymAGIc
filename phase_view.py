@@ -32,13 +32,52 @@ the water is doing. On Jeff's frames of 12-14 at 42.1 Hz it read the rings
 (0.20) as half the drive. It can't tell when the two predictions coincide at
 the camera's frame rate, and says so.
 
+KNOT POINTS AND THE BRAID (2026-12-26, Jeff's 2.5D braid): the colour is the
+moment of the cycle, so the picture is the dish with the cycle as a third
+direction. Where every colour of the wheel meets at one point, the crest goes
+once round that point each cycle: going round a little circle there, the
+colour runs once all the way round the wheel. Those are the knot points (the
+threads twist round them), ringed white on the picture: a plain ring where the
+crest goes round one way, a ring with a dot the other. A point counts only where the loop stays well
+clear, all round its little circle, of the same pictures taken in scrambled
+order (their moments shuffled), and the scrambled pictures are searched the
+same way: the status says how many the shuffle alone gives.
+Second by second the knot points move a little; followed from one picture
+to the next, two that go round each other (half a turn or more) are one
+crossing over seconds (in the log).
+Within one cycle (the 2.5D braid): the pictures sorted by their moment of the
+cycle make a little volume, the dish with the cycle as its third direction.
+Each spot's brightness round the cycle is written as a wave, and that wave's
+knot points are followed moment to moment through the volume: the knot
+lines. A line that comes back to its start after one cycle goes once round;
+two neighbouring ones are linked when one winds round the other as the cycle
+goes round (Jeff's Hopf picture: every two fibres link once). Lines can also
+swap places, or be born and gone in the cycle. Closed lines are drawn on the
+picture squashed flat, white when linked. (Bright spots themselves can't be
+followed: in a standing wave a crest blinks on and off in place.) A point
+counts only where the wave stands well clear of the camera's grain all round
+it, and the same is read from the pictures in scrambled order, which make no
+lasting lines. Watch-only.
+
+WOVEN (2026-12-28: "they don't really look like knots, those are just dots"): the panel
+draws the pattern itself as knotwork (knotwork.py), the bright threads as ropes that
+go over and under each other, coloured by the moment of the cycle each spot lights
+up (pale where it hardly changes). Where the threads run, their thickness and their
+colour are the water's; the over and under is the weaving rule, not a reading. The
+knot points above stay in the words beside it. save() also writes the full-size
+weave, every thread of the lace, next to the cycle colours.
+
 The confirmed speed steers the two-edge learner. Saving this file updates a running finder.
 """
 import collections
+import math
 import os
+import threading
 import time
 
 import numpy as np
+
+import knotwork
 
 try:
     import cv2
@@ -49,8 +88,21 @@ RES = 240         # the dish square kept per frame (the panel is about this size
 SMALL = 72        # the size the loop is found at
 WINDOW = 40       # frames looked at together (about 5 s at the rig's 8 fps)
 EVERY_S = 1.0     # how often the picture is worked out again, while it is shown
+WEAVE_S = 3.0     # and how often it is woven again (on its own thread: about half a second of work)
+LACE_MAX = 1800   # px: the biggest full-size weave
 JUDGE_S = 2.0     # how often the half-speed reading is taken
 SAY_S = 10.0      # how often it is written to the log
+KNOT_R = 3.0      # px (at RES): the little circle a knot point's turn is read round
+KNOT_NOISE = 2.0  # round that circle the loop must stay this many times the scrambled pictures' strength
+KNOT_BLUR = 1.5   # px: the picture is smoothed this much before the knot points are looked for
+KNOT_MATCH = 6.0  # px: how far a knot point may move between two pictures and still be the same one
+KNOT_NEIGHBOURS = 6   # each knot point's braid is read against this many nearest others
+PANEL_W, PANEL_H = 420, 236   # the finder's Masked panel (px) and the square picture in its middle
+MARGIN_CHARS = 12     # Menlo 11 letters (7 px) that fit in each margin beside the picture
+CYCLE_SLICES = 12     # moments of the cycle the pictures are sorted into (the volume's third direction)
+CYCLE_KAPPA = 4.0     # how sharply a picture belongs to the moments near its own (von Mises)
+SPOT_STEP = 4.0       # px at RES/2: how far a knot point may move from one moment to the next
+SPOT_SEP = 3.0        # px at RES/2: knot lines closer than this can't be told going round each other
 
 
 def _disc(n, frac=0.95):
@@ -83,6 +135,23 @@ class PhaseView:
         self._judged = 0.0
         self._said = 0.0
         self.amp = None
+        # The pattern woven into knots (see the top).
+        self.phi = None              # each picture's moment of the cycle, as last worked out
+        self.woven = None            # (picture, crossings, loops)
+        self._weaver = None          # the thread at work
+        self._weave_at = 0.0
+        # Knot points and the braid (see the top).
+        self.knot_pts = None         # this picture's knot points: rows (x, y, turn) at RES
+        self.knot_twin = 0           # how many the scrambled pictures gave
+        self._knot_key = None        # the drive the braid belongs to
+        self._kp = None              # the last picture's points: rows (id, x, y, turn)
+        self._turns = {}             # (id, id) -> how far the pair has turned round each other (radians)
+        self._done = [0, 0, 0]       # pairs no longer followed: [pairs, went round, net way]
+        self._next_id = 0
+        self._knots_said = 0.0
+        self.cyc = None              # the braid in one cycle (see _cycle_braid)
+        self.cyc_twin = None         # the same read from the pictures in scrambled order
+        self._strands = []           # closed knot lines to draw: (moments x 2 at RES/2, linked?)
 
     def after_reload(self):
         # Old live objects have no amplitude history; gather a fresh window.
@@ -103,6 +172,8 @@ class PhaseView:
             self.speed = None
             self.tally = None
             self.rgb = self.share = None
+            self.phi = self.woven = None
+            self._weave_at = 0.0
             self._judged = 0.0
         elif self.amp is not None and self.amp != float(amplitude):
             # A nudge of the amplitude: the colour picture keeps its pictures
@@ -231,6 +302,7 @@ class PhaseView:
         phi, share = self._loop()
         if phi is None:
             return f"no picture: no loop in the pictures (it carries {share:.0%} of the change)"
+        pic, hue = self._moment(phi), self._hue(self.c)
         c = self._harmonic(list(self.full), phi)
         if self.c is not None:      # the panel's colours
             small = cv2.resize(c.real, self.c.shape[::-1], interpolation=cv2.INTER_AREA) + \
@@ -247,12 +319,52 @@ class PhaseView:
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, time.strftime("%Y-%m-%d_%H%M%S") + f"_{self.key:g}Hz{label}.png")
         cv2.imwrite(path, cv2.cvtColor(sheet, cv2.COLOR_RGB2BGR))
+        threading.Thread(target=self._save_weave, args=(pic, hue, path[:-4] + "_knots.png"), daemon=True).start()
         return path
+
+    @staticmethod
+    def _save_weave(pic, hue, path):
+        """The full-size weave, every thread of the lace: some 15 s of work, so on its own thread."""
+        out, crossings, loops = knotwork.weave_picture(pic, n=min(2 * len(pic), LACE_MAX), hue=hue, back=.25, look=knotwork.LACE)
+        cv2.imwrite(path, cv2.cvtColor(out, cv2.COLOR_RGB2BGR))
+        print(f"  [KNOTS] woven: {crossings} crossings, {loops} closed loops -> {path}")
+
+    def _moment(self, phi):
+        """The dish at the moment of the cycle the last picture caught, at the camera's
+        size: the pictures caught near that moment, averaged, so the lace stays sharp."""
+        full = list(self.full)
+        if phi is None or len(phi) != len(full):
+            return full[-1]
+        w = np.exp(CYCLE_KAPPA * (np.cos(phi - phi[-1]) - 1))
+        near = np.argsort(-w)[:12]
+        return (sum(float(w[i]) * full[i].astype(np.float32) for i in near) / w[near].sum()).astype(np.uint8)
+
+    @staticmethod
+    def _hue(c):
+        """Colour for knotwork: the moment of the cycle a spot lights up, pale where it hardly does."""
+        if c is None:
+            return None
+        c = _smooth(c, 2.0)
+        full = float(np.percentile(np.abs(c), 80)) or 1.0
+
+        def hue(y, x, n):
+            z = _sample(c, np.clip(x * len(c) / n, 0, len(c) - 1.001), np.clip(y * len(c) / n, 0, len(c) - 1.001))
+            return (np.angle(z) + np.pi) / (2 * np.pi), .55 * np.clip(np.abs(z) / full, 0, 1)
+        return hue
+
+    def _weave(self, key, pic, hue, n):
+        try:
+            out = knotwork.weave_picture(pic, n=n, hue=hue)
+        except Exception as e:                  # a picture it can't weave must not end the panel
+            print(f"  [KNOTS] couldn't weave this picture: {type(e).__name__}: {e}")
+            return
+        if key == self.key:
+            self.woven = out
 
     def _work_out(self):
         n = len(self.frames)
         if n < WINDOW // 2:
-            self.rgb, self.share = None, None
+            self.rgb, self.share, self.phi = None, None, None
             return
         X = np.array([f[1] for f in self.frames])
         X -= X.mean(0)
@@ -262,9 +374,10 @@ class PhaseView:
         # Camera noise alone spreads the change evenly over the components:
         # two of n-1 carry about 2/(n-1). A loop carries far more.
         if self.share < 3 * 2.0 / (n - 1):
-            self.rgb, self.c = None, None
+            self.rgb, self.c, self.phi = None, None, None
+            self.knot_pts, self._kp = None, None     # no loop: the strands break here
             return
-        phi = np.arctan2(U[:, 1] * S[1], U[:, 0] * S[0])
+        phi = self.phi = np.arctan2(U[:, 1] * S[1], U[:, 0] * S[0])
         A = np.array([f[0] for f in self.frames], np.float32)
         c = np.tensordot(np.exp(-1j * phi).astype(np.complex64), A - A.mean(0), axes=1) / n
         if self.c is not None and self.c.shape == c.shape:
@@ -282,23 +395,400 @@ class PhaseView:
         hsv[..., 1] = 220
         hsv[..., 2] = (np.clip(a / top, 0, 1) ** 0.7 * 255 * self.inside).astype(np.uint8)
         self.rgb = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
+        self._knots(A, phi, c)
+
+    def _knots(self, A, phi, c):
+        """This picture's knot points, against the same pictures in scrambled
+        order; followed on from the last picture's (the braid); ringed."""
+        if self._knot_key != self.key:
+            self._knot_key, self._kp, self._turns, self._done = self.key, None, {}, [0, 0, 0]
+        rng = np.random.default_rng(len(A))
+        A0 = A - A.mean(0)
+        scr = [_smooth(np.tensordot(np.exp(-1j * rng.permutation(phi)).astype(np.complex64), A0, axes=1)
+                       / len(A)) for _ in range(3)]
+        mag = [np.abs(s) for s in scr]
+        pts = _knot_points(_smooth(c), (mag[0] + mag[1] + mag[2]) / 3.0, self.inside)
+        self.knot_twin = len(_knot_points(scr[0], (mag[1] + mag[2]) / 2.0, self.inside))
+        self.knot_pts = pts
+        self._follow(pts)
+        self._cycle_braid(A, phi)
+        f = self.res / (2 * (self.res // 2))
+        for pos, lk in self._strands:  # each closed knot line squashed flat: white if it links a neighbour
+            poly = np.round((pos * 2 + 0.5) * f).astype(np.int32).reshape(-1, 1, 2)
+            cv2.polylines(self.rgb, [poly], True, (255, 255, 255) if lk else (120, 120, 120), 1, cv2.LINE_AA)
+        for x, y, q in pts:          # a knot point is dark (it lights up at every moment equally): ring it white
+            xy = (int(round(x)), int(round(y)))
+            cv2.circle(self.rgb, xy, 3 + int(abs(q)), (255, 255, 255), 1, cv2.LINE_AA)
+            if q < 0:
+                cv2.circle(self.rgb, xy, 1, (255, 255, 255), -1)
+        now = time.monotonic()
+        if now - self._knots_said >= SAY_S:
+            self._knots_said = now
+            pairs, rnd, _ = self.braid()
+            print(f"  [KNOTS] {self.key:g}Hz: " + self.knot_words().replace("\n", "; ")
+                  + f"; knot points over seconds: {rnd} of {pairs} pairs went round each other")
+
+    def _cycle_braid(self, A, phi):
+        """The 2.5D braid. The pictures sorted by their moment of the cycle make
+        a little volume: the dish, with the cycle as its third direction. The
+        bright spots of the moving water are followed through it, moment to
+        moment, as strands; a strand that comes back to where it started after
+        one cycle is closed. Two closed neighbours link when one goes round
+        the other as the cycle goes round (how many times: the linking
+        number). A knot point counts only where the wave stands
+        well clear of the camera's own grain all round it; the same is read
+        from the pictures in scrambled order, which make no lasting lines."""
+        self.cyc = self.cyc_twin = None
+        self._strands = []
+        h = A.shape[1] // 2
+        a = A[:, :2 * h, :2 * h].reshape(len(A), h, 2, h, 2).mean((2, 4))
+        inside = _disc(h)
+        s = np.sort(np.mod(phi, 2 * np.pi))
+        if np.diff(np.append(s, s[0] + 2 * np.pi)).max() > 2 * (2 * np.pi / CYCLE_SLICES):
+            self.cyc = {"why": "the pictures don't cover the whole cycle yet"}
+            return
+        rng = np.random.default_rng(len(A) + 1)
+        V = _cycle_volume(a, phi)
+        Vs = _cycle_volume(a, rng.permutation(phi))
+        W, Ws = _wave(V), _wave(Vs)
+        floor = _noise_floor(a, phi, inside)
+        self.cyc, self._strands = _braid_read(_moment_knots(W, floor, inside))
+        self.cyc_twin, _ = _braid_read(_moment_knots(Ws, floor, inside))
+
+    def cycle_words(self):
+        c = self.cyc
+        if not c:
+            return ""
+        if "why" in c:
+            return "knot lines through the cycle: " + c["why"]
+        t = self.cyc_twin or {}
+        s = (f"knot lines through the cycle: {c['closed']} go once round (white = linked), "
+             f"{c['more']} swap places, {c['open']} born and gone\n"
+             f"linked {c['linked']} of {c['pairs']} neighbour pairs")
+        if c["linked"]:
+            s += (f" ({c['plus']} one way, {c['minus']} the other"
+                  + (f", {c['big']} more than once" if c["big"] else "") + ")")
+        return s + f"  |  scrambled: {t.get('closed', 0)} lines, {t.get('linked', 0)} linked"
+
+    def _follow(self, pts):
+        """Match this picture's knot points to the last one's (the same way
+        round, close by); each pair followed adds how far it turned round the
+        other since the last picture."""
+        prev = self._kp
+        ids = np.full(len(pts), -1, int)
+        if prev is not None and len(prev) and len(pts):
+            d = np.hypot(pts[:, None, 0] - prev[None, :, 1], pts[:, None, 1] - prev[None, :, 2])
+            d[np.sign(pts[:, None, 2]) != np.sign(prev[None, :, 3])] = np.inf
+            used = set()
+            for k in np.argsort(d, axis=None):
+                i, j = divmod(int(k), d.shape[1])
+                if d[i, j] > KNOT_MATCH:
+                    break
+                if ids[i] < 0 and j not in used:
+                    ids[i] = int(prev[j, 0])
+                    used.add(j)
+        for i in np.nonzero(ids < 0)[0]:
+            ids[i] = self._next_id
+            self._next_id += 1
+        cur = np.column_stack([ids, pts]) if len(pts) else np.zeros((0, 4))
+        alive = set(int(i) for i in ids)
+        if prev is not None and len(prev) and len(cur):
+            was = {int(r[0]): r[1:3] for r in prev}
+            both = [k for k in range(len(cur)) if int(cur[k, 0]) in was]
+            I = cur[both, 0].astype(int)
+            P1 = cur[both, 1:3]
+            P0 = np.array([was[i] for i in I]).reshape(-1, 2)
+            V0 = P0[None, :, :] - P0[:, None, :]
+            V1 = P1[None, :, :] - P1[:, None, :]
+            step = np.arctan2(V0[..., 0] * V1[..., 1] - V0[..., 1] * V1[..., 0],
+                              (V0 * V1).sum(-1))
+            D0 = np.hypot(V0[..., 0], V0[..., 1])
+            far = np.minimum(D0, np.hypot(V1[..., 0], V1[..., 1])) > 2 * KNOT_R
+            # Each point's KNOT_NEIGHBOURS nearest: strands far apart can't
+            # cross in one step (and all pairs of a lattice would be slow).
+            near = np.zeros_like(far)
+            if len(I) > 1:
+                np.fill_diagonal(D0, np.inf)
+                nb = np.argsort(D0, axis=1)[:, :KNOT_NEIGHBOURS]
+                near[np.repeat(np.arange(len(I)), nb.shape[1]), nb.ravel()] = True
+            far &= near | near.T
+            for a, b in zip(*np.nonzero(np.triu(far, 1))):
+                key = (min(I[a], I[b]), max(I[a], I[b]))
+                self._turns[key] = self._turns.get(key, 0.0) + float(step[a, b])
+        for key in [k for k in self._turns if k[0] not in alive or k[1] not in alive]:
+            v = self._turns.pop(key)
+            self._done[0] += 1
+            if abs(v) >= math.pi:
+                self._done[1] += 1
+                self._done[2] += 1 if v > 0 else -1
+        self._kp = cur
+
+    def braid(self):
+        """(pairs followed, pairs that went round each other, net way) at this drive."""
+        v = list(self._turns.values())
+        rnd = [x for x in v if abs(x) >= math.pi]
+        return (self._done[0] + len(v), self._done[1] + len(rnd),
+                self._done[2] + sum(1 if x > 0 else -1 for x in rnd))
+
+    def knot_words(self):
+        if self.knot_pts is None:
+            return ""
+        q = self.knot_pts[:, 2]
+        cw = self.cycle_words()
+        return (f"knot points {len(q)} ({int((q > 0).sum())} one way: ring, {int((q < 0).sum())} the other: dotted ring)"
+                f"  |  scrambled pictures give {self.knot_twin}" + ("\n" + cw if cw else ""))
 
     def render(self, size):
-        """The dish coloured by its cycle, RGB uint8 size x size (dark if no loop yet)."""
-        if time.monotonic() - self.made >= EVERY_S:
+        """The pattern woven into knots, coloured by its cycle, RGB uint8 size x size
+        (the cycle's colours alone until the first weave is done; dark with nothing to show)."""
+        now = time.monotonic()
+        if now - self.made >= EVERY_S:
             self._work_out()
             self.made = time.monotonic()
-        img = self.rgb if self.rgb is not None else np.zeros((self.res, self.res, 3), np.uint8)
+        if (self.key is not None and len(self.full) >= WINDOW // 2 and now - self._weave_at >= WEAVE_S
+                and (self._weaver is None or not self._weaver.is_alive())):
+            self._weave_at = now
+            self._weaver = threading.Thread(target=self._weave, daemon=True,
+                                            args=(self.key, self._moment(self.phi), self._hue(self.c), 2 * size))
+            self._weaver.start()
+        img = (self.woven[0] if self.woven is not None else self.rgb if self.rgb is not None
+               else np.zeros((self.res, self.res, 3), np.uint8))
         return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
 
     def status(self):
+        """The panel's words, kept off the picture: the finder writes them from
+        the panel's top left in Menlo 11 (7 px a letter) and the picture fills
+        the middle PANEL_H px of the PANEL_W px panel, so the cycle goes in the
+        left margin and the knots in the right one, MARGIN_CHARS letters each."""
+        left, right = ["Cycle"], []
         if self.key is None:
-            return "Cycle: waiting for the drive"
-        if self.share is None:
-            return f"Cycle {self.key:g} Hz: gathering pictures ({len(self.frames)} of {WINDOW})"
-        if self.rgb is None:
-            return f"Cycle {self.key:g} Hz: no loop in the pictures (it carries {self.share:.0%} of the change)"
-        sp = (f"\nmoving at {self.speed[3]}  (this drive: {self.speed[6]}, "
-              f"{self.speed[7].get('faraday', 0)} half / {self.speed[7].get('drive', 0)} drive)"
-              if self.speed is not None and len(self.speed) > 7 else "")
-        return f"Cycle {self.key:g} Hz: colour = when it lights up; the loop carries {self.share:.0%} of the change" + sp
+            left += ["waiting for", "the drive"]
+        else:
+            left.append(f"{self.key:g} Hz")
+            if self.share is None:
+                left += ["gathering", f"{len(self.frames)} of {WINDOW}"]
+            elif self.rgb is None:
+                left += ["no loop", f"({self.share:.0%})"]
+            else:
+                left += ["colour =", "moment it", "lights up", f"loop {self.share:.0%}"]
+                if self.speed is not None and len(self.speed) > 7:
+                    v = str(self.speed[3])
+                    left += ["", "moving at", "half drive" if "Faraday w" in v else
+                             "the drive" if "edge waves" in v else "can't tell",
+                             f"(F{self.speed[7].get('faraday', 0)} D{self.speed[7].get('drive', 0)})"]
+            right = self._knot_column()
+        return _two_columns(left, right)
+
+    def _knot_column(self):
+        made = [f"{self.woven[1]} crossed", f"{self.woven[2]} loops", ""] if self.woven is not None else []
+        return made + self._point_column()
+
+    def _point_column(self):
+        if self.knot_pts is None:
+            return []
+        q = self.knot_pts[:, 2]
+        out = ["knot points", f"{len(q)}: {int((q > 0).sum())} ring", f"   {int((q < 0).sum())} dotted",
+               f"shuffle {self.knot_twin}", "", "knot lines"]
+        c, t = self.cyc, self.cyc_twin or {}
+        if not c:
+            return out
+        if "why" in c:
+            return out + ["(need the", "whole cycle)"]
+        out += [f"{c['closed']} go round", f"{c['open']} born+gone", f"{c['more']} swap",
+                f"linked {c['linked']}/{c['pairs']}"]
+        if c["linked"]:
+            out.append(f"({c['plus']}+ {c['minus']}-)")
+        return out + [f"shuffle {t.get('closed', 0)}/{t.get('linked', 0)}"]
+
+
+def _two_columns(left, right):
+    """Lines with left[i] from the panel's left edge and right[i] starting
+    just right of the picture (fixed-width letters, 7 px each, from x = 6)."""
+    col = -(-((PANEL_W + PANEL_H) // 2 + 4 - 6) // 7)       # first letter right of the picture
+    rows = []
+    for i in range(max(len(left), len(right))):
+        l = left[i][:MARGIN_CHARS] if i < len(left) else ""
+        r = right[i][:MARGIN_CHARS] if i < len(right) else ""
+        rows.append((l.ljust(col) + r).rstrip() if r else l)
+    return "\n".join(rows)
+
+
+def _wrap(d):
+    return (d + np.pi) % (2 * np.pi) - np.pi
+
+
+def _smooth(c, s=KNOT_BLUR):
+    return (cv2.GaussianBlur(np.ascontiguousarray(c.real, np.float32), (0, 0), s)
+            + 1j * cv2.GaussianBlur(np.ascontiguousarray(c.imag, np.float32), (0, 0), s))
+
+
+def _sample(f, x, y):
+    """f at the points (x, y), bilinear; the points lie inside f."""
+    x0 = np.clip(np.floor(x).astype(int), 0, f.shape[1] - 2)
+    y0 = np.clip(np.floor(y).astype(int), 0, f.shape[0] - 2)
+    fx, fy = x - x0, y - y0
+    return (f[y0, x0] * (1 - fx) * (1 - fy) + f[y0, x0 + 1] * fx * (1 - fy)
+            + f[y0 + 1, x0] * (1 - fx) * fy + f[y0 + 1, x0 + 1] * fx * fy)
+
+
+def _knot_points(c, floor, inside, r=None):
+    """Points the whole cycle turns round: rows (x, y, turn). turn is how many
+    times the moment of the cycle goes round the clock on a little circle
+    there (+ one way, - the other). Kept only where the loop all round that
+    circle stays KNOT_NOISE times above floor (the scrambled pictures' own)."""
+    ang = np.angle(c)
+    a, b, d, e = ang[:-1, :-1], ang[:-1, 1:], ang[1:, 1:], ang[1:, :-1]
+    q = np.rint((_wrap(b - a) + _wrap(d - b) + _wrap(e - d) + _wrap(a - e)) / (2 * np.pi)).astype(int)
+    ys, xs = np.nonzero(q)
+    if not len(xs):
+        return np.zeros((0, 3))
+    cx, cy, q0 = xs + 0.5, ys + 0.5, q[ys, xs]
+    r = KNOT_R if r is None else r
+    t = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+    px = cx[:, None] + r * np.cos(t)[None, :]
+    py = cy[:, None] + r * np.sin(t)[None, :]
+    n = c.shape[0]
+    ok = (px.min(1) >= 0) & (py.min(1) >= 0) & (px.max(1) < n - 1) & (py.max(1) < n - 1)
+    cx, cy, q0, px, py = cx[ok], cy[ok], q0[ok], px[ok], py[ok]
+    ok = inside[np.rint(py).astype(int), np.rint(px).astype(int)].all(1)
+    cx, cy, q0, px, py = cx[ok], cy[ok], q0[ok], px[ok], py[ok]
+    if not len(cx):
+        return np.zeros((0, 3))
+    ring = _sample(c, px, py)
+    strong = np.abs(ring).min(1) > KNOT_NOISE * _sample(floor, px, py).mean(1)
+    ra = np.angle(ring)
+    steps = _wrap(np.roll(ra, -1, axis=1) - ra)
+    turn = np.rint(steps.sum(1) / (2 * np.pi)).astype(int)
+    # The colour must run round the circle smoothly: a jump of half a cycle
+    # between two neighbouring spots is a still line (one side in step, the
+    # other out of step) that the circle crosses, not a turn.
+    smooth = np.abs(steps).max(1) < np.pi / 2
+    keep = strong & smooth & (turn != 0) & (np.sign(turn) == np.sign(q0))
+    out = []
+    for p in np.column_stack([cx[keep], cy[keep], turn[keep]]):
+        if all(math.hypot(p[0] - o[0], p[1] - o[1]) > r for o in out):
+            out.append(p)                # cells side by side reading one point: one point
+    return np.array(out, float).reshape(-1, 3)
+
+
+def _cycle_volume(a, phi, k=CYCLE_SLICES):
+    """The pictures a (n x h x w) sorted into k moments of the cycle: each
+    moment is the pictures caught near it (von Mises weights on their angle
+    phi on the loop), lightly smoothed. k x h x w."""
+    th = 2 * np.pi * np.arange(k) / k
+    w = np.exp(CYCLE_KAPPA * np.cos(th[:, None] - np.asarray(phi)[None, :]))
+    w /= w.sum(1, keepdims=True)
+    V = np.tensordot(w.astype(np.float32), np.asarray(a, np.float32), axes=1)
+    return np.stack([cv2.GaussianBlur(v, (0, 0), 1.0) for v in V])
+
+
+def _noise_floor(a, phi, inside, k=CYCLE_SLICES):
+    """How much of a spot's wave at one moment is only the camera's noise:
+    the pictures' own pixel-to-pixel grain (the spread of a 3x3 Laplacian,
+    robustly, 6x the noise for pure grain), shrunk by how many pictures make
+    a moment. An h x w array (the same everywhere)."""
+    L = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], np.float32)
+    grain = float(np.median([1.4826 * np.median(np.abs(cv2.filter2D(f, -1, L)[inside])) / 6.0
+                             for f in a[::4]]))
+    phi = np.asarray(phi)
+    th = 2 * np.pi * np.arange(k) / k
+    ws = np.exp(CYCLE_KAPPA * np.cos(th[:, None] - phi[None, :]))
+    ws /= ws.sum(1, keepdims=True)
+    neff = float(np.mean(1.0 / (ws ** 2).sum(1)))
+    return np.full(a.shape[1:], grain * math.sqrt(2.0 / neff), np.float32)
+
+
+def _wave(V):
+    """Each spot's brightness round the cycle (V: moments x h x w) as a wave:
+    its analytic signal over the moments (the steady part dropped). Complex,
+    moments x h x w."""
+    K = len(V)
+    F = np.fft.fft(V, axis=0)
+    g = np.zeros(K)
+    g[1:(K + 1) // 2] = 2.0
+    if K % 2 == 0:
+        g[K // 2] = 1.0
+    return np.fft.ifft(F * g[:, None, None], axis=0).astype(np.complex64)
+
+
+def _moment_knots(W, floor, inside):
+    """The knot points of the wave picture at each moment. Rows (x, y, turn)
+    per moment, read round a circle of KNOT_R / 2 (the volume is at half size)."""
+    return [_knot_points(w, floor, inside, r=KNOT_R / 2) for w in W]
+
+
+def _braid_read(P):
+    """Strands through the moments: P is each moment's knot points, rows
+    (x, y, turn). A point joins the point nearest it at the next moment that
+    turns the same way, when each is the other's nearest and it is within
+    SPOT_STEP. Returns (counts, [(closed
+    strand as moments x 2, linked?)]): closed strands go once round the
+    cycle and come back to their start; neighbouring closed strands are
+    checked for how many times one goes round the other."""
+    K = len(P)
+    nxt = []
+    for j in range(K):
+        a, b = P[j], P[(j + 1) % K]
+        f = np.full(len(a), -1)
+        if len(a) and len(b):
+            d = np.hypot(a[:, None, 0] - b[None, :, 0], a[:, None, 1] - b[None, :, 1])
+            d[np.sign(a[:, None, 2]) != np.sign(b[None, :, 2])] = np.inf
+            ab, ba = d.argmin(1), d.argmin(0)
+            for i in range(len(a)):
+                if ba[ab[i]] == i and d[i, ab[i]] <= SPOT_STEP:
+                    f[i] = ab[i]
+        nxt.append(f)
+    has_in = [np.zeros(len(p), bool) for p in P]
+    for j in range(K):
+        for t in nxt[j]:
+            if t >= 0:
+                has_in[(j + 1) % K][t] = True
+    seen = [np.zeros(len(p), bool) for p in P]
+    opened = 0
+    for j in range(K):                   # strands with a start: they come and go within the cycle
+        for i in range(len(P[j])):
+            if has_in[j][i] or seen[j][i]:
+                continue
+            jj, ii, n = j, i, 0
+            while ii >= 0 and not seen[jj][ii]:
+                seen[jj][ii] = True
+                ii, jj, n = nxt[jj][ii], (jj + 1) % K, n + 1
+            opened += n >= 2             # a point seen at one moment only is a flicker
+    closed, more = [], 0
+    for j in range(K):                   # what is left goes round and round
+        for i in range(len(P[j])):
+            if seen[j][i]:
+                continue
+            path, jj, ii = [], j, i
+            while not seen[jj][ii]:
+                seen[jj][ii] = True
+                path.append((jj, P[jj][ii][:2]))
+                ii, jj = nxt[jj][ii], (jj + 1) % K
+            if len(path) == K:
+                pos = np.zeros((K, 2))
+                for jj, p in path:
+                    pos[jj] = p
+                closed.append(pos)
+            else:
+                more += 1                # round more than once before it closes: points swapping places
+    n = len(closed)
+    links, linked = [], np.zeros(n, bool)
+    if n > 1:
+        C = np.array([c.mean(0) for c in closed])
+        dc = np.hypot(C[:, None, 0] - C[None, :, 0], C[:, None, 1] - C[None, :, 1])
+        np.fill_diagonal(dc, np.inf)
+        nb = np.argsort(dc, 1)[:, :KNOT_NEIGHBOURS]
+        pairs = {(min(i, int(j)), max(i, int(j))) for i in range(n) for j in nb[i] if np.isfinite(dc[i, j])}
+        for i, j in sorted(pairs):
+            v = closed[j] - closed[i]
+            if np.hypot(v[:, 0], v[:, 1]).min() < SPOT_SEP:
+                continue
+            ang = np.arctan2(v[:, 1], v[:, 0])
+            L = int(np.rint(_wrap(np.roll(ang, -1) - ang).sum() / (2 * np.pi)))
+            links.append(L)
+            if L:
+                linked[i] = linked[j] = True
+    return ({"closed": n, "more": more, "open": opened, "pairs": len(links),
+             "linked": sum(1 for L in links if L), "plus": sum(1 for L in links if L > 0),
+             "minus": sum(1 for L in links if L < 0), "big": sum(1 for L in links if abs(L) > 1)},
+            list(zip(closed, linked)))

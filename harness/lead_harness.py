@@ -148,7 +148,7 @@ def clear_throwaway():
         try: os.remove(p)
         except FileNotFoundError: pass
 hg.PREFS_PATH = PREFS
-argv = ["x", "--nudge", "--freq", "60", "--cam", "0", "--midi-mode", "harmony", "--dish-lead",
+argv = ["x", "--nudge", "--freq", "60", "--cam", "0", "--control-port", "0", "--midi-mode", "harmony", "--dish-lead",
         "--note-dials", f"{TMP}/lead_dials.json", "--body", f"{TMP}/lead_body.json",
         "--amp-codex", f"{TMP}/lead_codex.json", "--dish-map", MAP,
         "--midi-log", f"{TMP}/lead_notes.csv", "--map", f"{TMP}/lead_map.jsonl",

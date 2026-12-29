@@ -1,0 +1,7 @@
+# Fourier Neural Operator for water_operator.py. Kept out of the finder's own Python:
+#   python3.11 -m venv ~/cymAGInation/.venv-neuralop
+#   ~/cymAGInation/.venv-neuralop/bin/python -m pip install -r neuralop-requirements.txt
+neuraloperator==2.0.0
+torch==2.15.0
+scipy
+opencv-python

@@ -115,7 +115,7 @@ def clear_throwaway():
         try: os.remove(p)
         except FileNotFoundError: pass
 hg.PREFS_PATH = PREFS
-sys.argv = ["x", "--nudge", "--freq", "60", "--cam", "0",
+sys.argv = ["x", "--nudge", "--freq", "60", "--cam", "0", "--control-port", "0",
             "--geometry-log", GEOM, "--dish-map", f"{TMP}/geom_map.json",
             "--note-dials", f"{TMP}/geom_dials.json", "--body", f"{TMP}/geom_body.json",
             "--amp-codex", f"{TMP}/geom_codex.json", "--midi-log", f"{TMP}/geom_notes.csv",

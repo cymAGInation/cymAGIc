@@ -122,7 +122,7 @@ def clear_throwaway():
         try: os.remove(p)
         except FileNotFoundError: pass
 hg.PREFS_PATH = PREFS
-argv = ["x", STRAT, "--freq", "60", "--cam", "0", "--note-dials", (ROOT + "/harness/tmp/test_dials.json"), "--body", (ROOT + "/harness/tmp/test_body.json"), "--amp-codex", (ROOT + "/harness/tmp/test_codex.json"), "--dish-map", (ROOT + "/harness/tmp/test_map.json"), "--midi-log", (ROOT + "/harness/tmp/test_notes.csv"), "--midi-mode", "harmony",
+argv = ["x", STRAT, "--freq", "60", "--cam", "0", "--control-port", "0", "--note-dials", (ROOT + "/harness/tmp/test_dials.json"), "--body", (ROOT + "/harness/tmp/test_body.json"), "--amp-codex", (ROOT + "/harness/tmp/test_codex.json"), "--dish-map", (ROOT + "/harness/tmp/test_map.json"), "--midi-log", (ROOT + "/harness/tmp/test_notes.csv"), "--midi-mode", "harmony",
         "--map", (ROOT + "/harness/tmp/test_map.jsonl"),
         "--locks", (ROOT + "/harness/tmp/test_locks.csv"),
         "--profile", (ROOT + "/harness/tmp/test_profile.json"),

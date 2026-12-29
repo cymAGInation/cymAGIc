@@ -3096,6 +3096,151 @@ class NeuralNudger(NudgeController):
 
     WEAKER = 0.75          # a pattern down to this share of its best here is sinking back to rings
 
+    # The mandala (2026-12-27). At 41.5 Hz a clear kaleidoscope (symmetry about
+    # 0.56) stood at 0.1643; "0.1694 was the stillest" took it back up, and three
+    # minutes later a jumble (0.35) locked, being still. So the water's symmetry
+    # (symmetry.py) has a say too: a clear mandala is left alone, one that has
+    # faded is looked for before anything locks, and between drives the more
+    # symmetric wins over the stiller. The looking is bounded, so a dish with
+    # no mandala at this note still gets its lock. No reading: all as before.
+    #
+    # Nor does it settle where no clear one has shown yet (2026-12-28). Four
+    # runs at 40.6 Hz ended at 0.72 (drive 0.1694), 0.63 (0.1761), and twice at
+    # 0.36 (0.1883), locked without a look; at 45.1 Hz 0.38 became 0.55 a step
+    # lower. So a jumble gets the same few looks at lower drives as a mandala
+    # that has faded, judged by the water there.
+    even = None            # set by the run loop: symmetry over the last seconds at this drive, or None
+    CONFIRM_SECS = 20.0       # a formed pattern has to sit still this long to be a lock
+    CONFIRM_CLEAR = 8.0       # a clear mandala: longer than one whole motion window (6 s) is enough
+    EVEN_CLEAR = 0.45      # a clear mandala, as symmetry.py's CLEAR
+    EVEN_FADED = 0.75      # down to this share of the best this visit: it has faded
+    EVEN_BETTER = 0.08     # symmetries closer than this are a tie, and the stiller drive wins
+    EVEN_TRIES = 3         # drives looked at for a clear mandala, per visit
+    EVEN_SLIPS = 3         # answers in a row under EVEN_CLEAR: it has slipped, not flickered
+
+    # A pattern needs more drive to grow than to stand, and what is left over
+    # feeds the shapes that break it up. At 40.6 Hz (2026-12-28) it grew at
+    # 0.2017, made its kaleidoscope at 0.1815 and lost it there within seconds,
+    # twice, with nothing touched; at 0.1761 and 0.1694 it stood. Reacting is
+    # too late, so once a pattern is full it is eased down a step at a time,
+    # until it is really clear or well under the last drive that grew nothing.
+    # Of 93 visits in the logs 23 stood at 0.88 of where they grew or lower,
+    # and 3 patterns died on the way down (at 0.91-0.98).
+    EASE_TO = 0.87         # of the highest drive with no pattern this visit
+    EVEN_GOOD = 0.60       # this clear, it is not touched
+
+    def _ease_due(self, w, definition):
+        """True while a full pattern should go down a step rather than settle."""
+        if (self.even is None or w.get("flat_at") is None or w["died"] is not None
+                or w["chosen"] or w.get("even_done") or w.get("even_tries", 0)
+                or w.get("even_at") != self.current_amp or definition < self.FORMED[1]
+                or 0.97 * self.current_amp < self.EASE_TO * w["flat_at"]):
+            return False
+        v = w["evens"][-3:]                         # each is already the mean of some seconds
+        return len(v) >= 2 and sum(v) / len(v) < self.EVEN_GOOD
+
+    def _faded(self, definition):
+        """True while this pattern is no clear mandala and there is still
+        somewhere to look for one, so nothing may lock. Runs once on every
+        answer, so it also keeps the notes on each drive's symmetry."""
+        w, e = self._win, self.even
+        if w is None or w["freq"] != self.freq or not w["on"]:
+            return False
+        if abs(self.current_amp - w.get("even_at", -1.0)) > 1e-6:
+            w["even_at"], w["evens"], w["even_n"], w["even_low"] = self.current_amp, [], 0, 0
+        if e is None or definition < self._formed_mark():
+            return False
+        w["evens"], w["even_n"] = (w["evens"] + [float(e)])[-6:], w["even_n"] + 1
+        locked = bool(self._fixed_lock and self._fixed_lock["locked"])
+        if len(w["evens"]) < 3:
+            return not locked and self._ease_due(w, definition)
+        now = sum(w["evens"][-3:]) / 3.0
+        here, top = round(self.current_amp, 4), w.setdefault("even_top", {})
+        w.setdefault("even_by", {})[here] = now
+        top[here] = max(now, top.get(here, 0.0))
+        w["even_low"] = 0 if now >= self.EVEN_CLEAR else w.get("even_low", 0) + 1
+        if w.get("mandala") is None or now > w["mandala"][1]:
+            w["mandala"] = (self.current_amp, now)
+        if w.get("even_done"):
+            # The looking is over: no lock on the way to the drive it chose.
+            return not locked and w["aim"] is not None and abs(w["aim"] - self.current_amp) > 1e-6
+        return (not locked and self._ease_due(w, definition)) or self._unclear(w, locked)
+
+    def _unclear(self, w, locked=False):
+        """True when the pattern at this drive is not one to settle on."""
+        # A change of drive stirs the water: five answers before judging it.
+        if w.get("even_done") or w["even_n"] < 5:
+            return False
+        v, best = w["evens"], w["mandala"][1]
+        now = sum(v[-3:]) / 3.0
+        if best >= self.EVEN_CLEAR and now < self.EVEN_FADED * best:
+            return w.get("even_tries", 0) < self.EVEN_TRIES or not locked
+        if locked or now >= self.EVEN_CLEAR:
+            return False                            # a lock is only given up for a real loss
+        if w["even_top"].get(round(w["even_at"], 4), 0.0) >= self.EVEN_CLEAR:
+            return w.get("even_low", 0) >= self.EVEN_SLIPS
+        return now < sum(v[:-3]) / len(v[:-3]) + 0.03      # else it is still getting clearer here
+
+    def _most_even(self, among):
+        """Of these drives (a dict: drive -> motion), the one to stay at: the
+        stillest, unless another was clearly more symmetric. (drive, why)"""
+        still = min(among, key=among.get)
+        by = (self._win or {}).get("even_by") or {}
+        seen = {a: by[a] for a in among if a in by}
+        if still in seen:
+            top = max(seen, key=seen.get)
+            if seen[top] > seen[still] + self.EVEN_BETTER:
+                return top, f"was the most symmetric ({seen[top]:.2f}; {seen[still]:.2f} at the stillest)"
+        return still, "was the stillest"
+
+    def _mandala_step(self, w, amp, now3):
+        """(target, reason) while a mandala stands or is being looked for."""
+        if w.get("mandala") is None or w.get("even_at") != amp or len(w.get("evens") or ()) < 3:
+            return None
+        now, (at, best) = sum(w["evens"][-3:]) / 3.0, w["mandala"]
+        seen = best >= self.EVEN_CLEAR
+        if not self._unclear(w):
+            # Once clear here it stays until it has really gone: at 41.5 Hz it
+            # dipped for one answer, and that was enough to leave it.
+            top = w["even_top"].get(round(amp, 4), 0.0)
+            if now >= self.EVEN_CLEAR or (top >= self.EVEN_CLEAR and now >= self.EVEN_FADED * top):
+                return amp, f"a clear mandala (symmetry {now:.2f}, motion {now3:.0%}); leaving it alone"
+            return None
+        m = w["motion"]
+        if not seen and now3 > self.STILL_X and (len(m) < 6 or now3 < sum(m[-6:-3]) / 3.0 - 0.005):
+            return None                             # still calming down after the change: let it finish
+        gone = w.setdefault("faded_at", [])
+        gone.append(round(amp, 4))
+        w["tried"][round(amp, 4)] = now3
+        lo = w["died"]
+        floor = self.amp_min if lo is None else lo + 0.25 * max(0.0, (w["grew"] or amp) - lo)
+        lower = 0.97 * min(gone)
+        first = next((w["even_by"][a] for a in gone if a in w["even_by"]), 0.0)
+        # Two looks lower and no clearer (37.1 Hz: 0.27, 0.27): it won't come.
+        hope = seen or len(gone) < 3 or best >= first + self.EVEN_BETTER
+        if hope and w.get("even_tries", 0) < self.EVEN_TRIES:
+            if round(at, 4) not in gone and (lo is None or at > lo):
+                w["even_tries"] = w.get("even_tries", 0) + 1
+                w["aim"], w["chosen"] = at, False
+                return (amp + max(-0.03 * amp, min(0.03 * amp, at - amp)),
+                        f"the mandala was clearer at {at:.4f} ({best:.2f}, {now:.2f} here); going back to it")
+            if lower > floor:
+                # Closer to where the pattern first grows there is room for fewer
+                # shapes at once, so the one that made the mandala has less to fight.
+                w["even_tries"] = w.get("even_tries", 0) + 1
+                w["aim"], w["chosen"] = lower, False
+                return (amp + max(-0.03 * amp, lower - amp),
+                        (f"the mandala faded here ({best:.2f} -> {now:.2f}); looking for it" if seen else
+                         f"no clear mandala here (symmetry {now:.2f}); looking for one") + f" at {lower:.4f}")
+        w["even_done"], w["even_tries"] = True, self.EVEN_TRIES
+        live = {a: v for a, v in w["tried"].items() if lo is None or a > lo} or {round(amp, 4): now3}
+        w["aim"], why = self._most_even(live)
+        w["chosen"] = True
+        d = w["aim"] - amp
+        return (amp + max(-0.03 * amp, min(0.03 * amp, d)),
+                (f"the mandala did not come back at {len(gone)} drives" if seen else
+                 f"no clear mandala at {len(gone)} drives") + f"; {w['aim']:.4f} {why}, so staying there")
+
     def _window_step(self, definition, step):
         """(target, reason) while a grown pattern is up, or on the way back to
         where it grew; None leaves the answer to the usual rules."""
@@ -3120,6 +3265,8 @@ class NeuralNudger(NudgeController):
             return up, f"the pattern grew at {g:.4f} before; going back up to it"
 
         if not w["on"]:
+            if definition < mark and mx < self.MOVING_X:
+                w["flat_at"] = max(amp, w.get("flat_at") or 0.0)
             if definition < mark and mx <= self.STILL_X:
                 w["flat"] = definition if w["flat"] is None else min(w["flat"], definition)
             # Grown = it was flat water here this visit, and the reading has
@@ -3128,6 +3275,7 @@ class NeuralNudger(NudgeController):
                     or mx >= self.MOVING_X):
                 return None if (rising or definition >= mark or mx >= self.MOVING_X) else regrow()
             w.update(on=True, level=definition, grew=amp, low=0, wild=0, aim=None)
+            w["faded_at"], w["even_at"], w["even_top"] = [], -1.0, {}      # a new pattern, a new mandala
             if w["died"] is not None and w["died"] >= amp:
                 w["died"], w["tried"] = None, {}        # the water has moved on
             self._count("formed")
@@ -3145,6 +3293,8 @@ class NeuralNudger(NudgeController):
             if definition < 0.5 * w["level"] or w["low"] >= 2:
                 w["died"] = amp if w["died"] is None else max(w["died"], amp)
                 w["on"], w["aim"], w["chosen"] = False, None, False
+                if self.even is not None or w.get("even_by"):
+                    w["even_tries"] = self.EVEN_TRIES       # it has been down there: no more looking lower
                 w["flat"] = definition
                 self._full_at = self._still_at = self._fixed_lock = None
                 if w["grew"] is not None and w["grew"] <= w["died"]:
@@ -3198,6 +3348,16 @@ class NeuralNudger(NudgeController):
             return target, f"easing to {w['aim']:.4f}"
         m = w["motion"]
         now3 = sum(m[-3:]) / len(m[-3:])
+        if self._ease_due(w, definition):
+            w.setdefault("faded_at", []).append(round(amp, 4))
+            w["tried"][round(amp, 4)], w["aim"] = now3, 0.97 * amp
+            v = w["evens"][-3:]
+            here = w.setdefault("even_by", {})[round(amp, 4)] = sum(v) / len(v)
+            return w["aim"], (f"full (symmetry {here:.2f}, motion {now3:.0%}); it needs less to "
+                              f"stand than to grow, easing down to {w['aim']:.4f}")
+        mandala = self._mandala_step(w, amp, now3)
+        if mandala is not None:
+            return mandala
         if now3 <= self.STILL_X:
             return amp, f"still here ({now3:.0%}); staying"
         if len(m) < 6 or now3 < sum(m[-6:-3]) / 3.0 - 0.005:
@@ -3220,9 +3380,9 @@ class NeuralNudger(NudgeController):
         else:
             live = {a: v for a, v in w["tried"].items() if (lo is None or a > lo)
                     and (best is None or w["full"].get(a, 1.0) >= self.WEAKER * best[1])}
-            w["aim"] = min(live, key=live.get) if live else 0.5 * (lo + hi)
+            w["aim"], best_at = self._most_even(live) if live else (0.5 * (lo + hi), "is the middle")
             w["chosen"] = True
-            why = f"tried {n} drives; {w['aim']:.4f} was the stillest, so staying there"
+            why = f"tried {n} drives; {w['aim']:.4f} {best_at}, so staying there"
         d = w["aim"] - amp
         return amp + max(-0.03 * amp, min(0.03 * amp, d)), why
 
@@ -3511,7 +3671,8 @@ class NeuralNudger(NudgeController):
             self._map_target = (target, float(self.dishmap.value()[self.dishmap.idx(target)]))
             if self.verbose:
                 print(f"  [CARRIER] {reason}: {self.current_amp:.4f} -> {target:.4f}; "
-                      f"def {definition:.2f} still {stillness:.2f} motion {self._last_motion_x:.0%}")
+                      f"def {definition:.2f} still {stillness:.2f} motion {self._last_motion_x:.0%}"
+                      + (f" symmetry {self.even:.2f}" if self.even is not None else ""))
             self._apply(target, now)
             return True
         # Is the pattern still growing? Above onset a Faraday pattern takes
@@ -3642,6 +3803,7 @@ class NeuralNudger(NudgeController):
                   + (f" standing {self._last_standing:.2f}" if getattr(self, "_last_standing", None) is not None else "")
                   + (f" flow {self._last_div_flow:.3f}" if getattr(self, "_last_div_flow", None) is not None else "")
                   + (f" change {self.morph:.0%}" if getattr(self, "morph", None) is not None else "")
+                  + (f" symmetry {self.even:.2f}" if self.even is not None else "")
                   + "; waiting for water")
         self._apply(target, now)
         return True
@@ -3687,6 +3849,13 @@ class NeuralNudger(NudgeController):
                     self._count("lost")
                 self._fixed_lock = self._hold = None
             return False                        # the carrier takes it back up (_window_step)
+        if teach is not None and self._faded(teach[0]):
+            if lock is not None and lock["locked"]:
+                if self.verbose:
+                    print("  === LOCK RELEASED: still, but its mandala has faded; looking for it ===")
+                self._count("lost")
+            self._fixed_lock = self._hold = None
+            return False                        # _mandala_step looks for it, EVEN_TRIES drives at most
         formed = teach is not None and (
             teach[0] >= self.FORMED[1]
             or (getattr(self, "faraday", None) is not None and self._at_edge()
@@ -3708,7 +3877,8 @@ class NeuralNudger(NudgeController):
         if good:
             lock["hits"] += 1
             lock["bad_since"], lock["bad"] = None, 0
-            if lock["hits"] >= 3 and now - lock["since"] >= 20.0:
+            clear = self.even is not None and self.even >= self.EVEN_CLEAR
+            if lock["hits"] >= 3 and now - lock["since"] >= (self.CONFIRM_CLEAR if clear else self.CONFIRM_SECS):
                 if not lock["locked"]:
                     if self.verbose:
                         print(f"  === LOCKED: {self.freq:.1f}Hz at {lock['amp']:.4f}; no amplitude probing ===")

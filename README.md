@@ -148,6 +148,21 @@ the topology as a hypergraph, plays music into the water, and shows the vision's
 | `kinds.py` | A census of the kinds of pattern the dish makes |
 | `witness.py`, `wave_pnn.py`, `coupled.py` | Amplitude-equation models whose constants are learned live |
 | `equation_finder.py`, `law_finder.py`, `symbolic_cymatics.py` | Symbolic-regression experiments |
+| `symmetry.py` | How much of a mandala the pattern is: how well it repeats when turned by a petal, and when flipped |
+| `phase_view.py` | The dish coloured by the moment of the cycle each spot lights up, and the Knots view |
+| `relational_motion.py` | Movement measured against the pattern's own feature spacing |
+
+**The pattern as knots:** `knotwork.py` traces the bright threads and weaves them into closed loops, the
+way Celtic knotwork is woven. `braid.py` keeps one braid alive while the water moves: the same ropes ride
+along with it, and it is woven anew only when the pattern has really changed. Where the ropes run comes
+from the water; which goes over and which goes under is the weaving rule, not a measurement.
+`live_weaver.py` shows either one live in a browser. It reads the dish from a small camera server
+(`/state`, `/photo.png`, `/frame.jpg`) that isn't in this repo.
+
+**Neural-operator experiments (watch only, they never steer the dish):** `water_operator.py` is a Fourier
+Neural Operator that draws the water a few seconds ahead, and `water_learner.py` is one that keeps learning
+from each new recording. So far neither reliably beats "nothing will change". Results so far are in
+[RELATIONAL-LEARNING.md](RELATIONAL-LEARNING.md); they need `neuralop-requirements.txt`.
 
 **The learner and the sound:** `nudge_controller.py` (the dish map and the amplitude learner),
 `second_tone.py`, `threshold_sweep.py`, `organisation.py`, `slime_mold.py`.

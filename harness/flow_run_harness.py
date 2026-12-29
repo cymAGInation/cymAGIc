@@ -118,7 +118,7 @@ class DisplayHook(_orig_display):
             self.root.after(500, lambda: self.flow_check.set(False))
 hg.Display = DisplayHook
 
-T = f"{ROOT}/harness/tmp/flow_{MODE}_{'on' if CHECK else 'off'}"
+T = (ROOT + f"/harness/tmp/flow_{MODE}_{'on' if CHECK else 'off'}")
 # The finder defaults these to the rig's own files in ~/Downloads (the learned
 # policy, prefs, geometry log, morph codex, note dials): throwaway ones here,
 # gone before and after the run, so a harness never reads or trains the rig's.
@@ -131,7 +131,7 @@ def clear_throwaway():
         try: os.remove(p)
         except FileNotFoundError: pass
 hg.PREFS_PATH = PREFS
-sys.argv = ["x", "--nudge", "--freq", "60", "--cam", "0",
+sys.argv = ["x", "--nudge", "--freq", "60", "--cam", "0", "--control-port", "0",
             "--body", T + "_body.json", "--amp-codex", T + "_codex.json",
             "--dish-map", T + "_map.json", "--midi-log", T + "_notes.csv",
             "--midi-mode", "harmony", "--map", T + "_map.jsonl",

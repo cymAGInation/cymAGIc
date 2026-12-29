@@ -119,9 +119,11 @@ except ImportError:
           "--bit-tune, --hello, --pulse disabled")
 
 from organisation import OrganisationObserver
+import relational_motion
 from threshold_sweep import ThresholdSweep
 from faraday import FaradayReader
 from pattern_lines import PatternLines
+from symmetry import Symmetry
 from modes import ModeAnalyzer
 import synthesis
 import live_fit
@@ -7479,7 +7481,7 @@ def render_freq_ranking(memory, cur_freq, w, h):
 
 
 def web_snapshot(controller, scorer, stats, smooth, tda_mask, memory, freq, live_bars, panel_st, vision, old=None,
-                 neurons=None):
+                 neurons=None, relations=None):
     """The numbers behind the finder's graphs, for the website to draw live."""
     import base64
     r3 = lambda x: None if x is None else round(float(x), 4)
@@ -7550,6 +7552,7 @@ def web_snapshot(controller, scorer, stats, smooth, tda_mask, memory, freq, live
                           "out": [r3(neurons.activity.mean()), r3(neurons.flash.mean()),
                                   r3(np.mean(neurons.flash > .1))],
                           "fired": [r3(now - neurons.last_spike[g].max()) for g in groups]}
+    out["relations"] = relations.latest if relations is not None else None
     return out
 
 
@@ -7786,6 +7789,7 @@ def pick_camera(audio_default=None, strategy_default="learn", amp_max_default=0.
 class Display:
     _web = None                       # the graphs' numbers for the website
     _web_err = False
+    _web_mine = False                 # this finder is the one the website is connected to
     def __init__(self, pw, ph, init_cx, init_cy, init_r, init_freq=120.0,
                  on_freq_change=None, on_test_midi=None):
         self.pw = pw; self.ph = ph
@@ -8000,6 +8004,10 @@ class Display:
                                    font=("Segoe UI", 9, "bold"),
                                    relief="flat", padx=10, pady=2, bd=0)
         self._save_btn.pack(side="left", padx=6)
+        tk.Button(sctrl, text="Mirage", command=self._on_mirage,
+                  bg="#CDEBD8", fg="#12401F", highlightbackground="#12121E",
+                  font=("Segoe UI", 9, "bold"), relief="flat", padx=10,
+                  pady=2, bd=0).pack(side="left", padx=4)
         self._save_status = tk.StringVar(value="")
         tk.Label(sctrl, textvariable=self._save_status, bg="#12121E",
                  fg="#66BB6A", font=("Segoe UI", 9)).pack(side="left", padx=2)
@@ -8115,7 +8123,10 @@ class Display:
         label._pil = pil_img            # the website's small copies are made from this
 
     # The website shows these graphs small beside the live dish (dish_live.py
-    # serves ~/.cymagic/panels). Written off the Tk thread, every few seconds.
+    # serves ~/.cymagic/panels). Written off the Tk thread, every few seconds, and
+    # only by the finder that holds the control port: a second one open at the same
+    # time wrote its own idle graphs over the playing one's (12-27: the site's
+    # readouts went blank twice a second).
     PANELS = (("mask", "lbl_mask"), ("learner", "lbl_hg"), ("barcodes", "lbl_bars"),
               ("stability", "lbl_chart"), ("ranking", "lbl_rank"), ("redraw", "lbl_neural"))
 
@@ -8124,6 +8135,8 @@ class Display:
         last = {}
         while True:
             time.sleep(1)
+            if not self._web_mine:
+                continue
             try:
                 os.makedirs(folder, exist_ok=True)
                 web = self._web
@@ -8364,6 +8377,18 @@ class Display:
         except Exception as e:
             self._save_status.set("FAILED")
             print(f"  [!] SAVE FAILED writing {name}: {e}")
+
+    def _on_mirage(self):
+        """A separate local observer reads our published camera JPEGs."""
+        import subprocess
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              "mirage_start.py")
+        try:
+            subprocess.Popen([sys.executable, script], stdin=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError as error:
+            self._save_status.set("Mirage could not open")
+            print(f"  [MIRAGE] {error}")
 
     def _hold_pressed(self):
         """While an uploaded sound plays, Hold keeps the level it is at now
@@ -9054,6 +9079,16 @@ class Display:
         self._kinds = tk.StringVar(value="Kinds: waiting for the silent dish")
         tk.Label(outer, textvariable=self._kinds, bg=BG, fg="#7FFFD4",
                  font=("Segoe UI", 10), anchor="w").pack(side="top", fill="x", padx=12)
+        self._relations = tk.StringVar(value="Relations: waiting for camera")
+        relation_row = tk.Frame(outer, bg=BG)
+        relation_row.pack(side="top", fill="x", padx=12)
+        self.relations_record = tk.BooleanVar(value=True)
+        tk.Checkbutton(relation_row, text="Record relations", variable=self.relations_record,
+                       bg=BG, fg="#A7D7FF", selectcolor="#1A1A2E",
+                       activebackground=BG, activeforeground="#A7D7FF",
+                       font=("Segoe UI", 10)).pack(side="left", padx=(0, 8))
+        tk.Label(relation_row, textvariable=self._relations, bg=BG, fg="#A7D7FF",
+                 font=("Segoe UI", 10), anchor="w", wraplength=1040).pack(side="left", fill="x", expand=True)
         # What the monitoring is REALLY doing, measured, not what it was asked.
         self._monitor = tk.StringVar(value="")
         tk.Label(outer, textvariable=self._monitor, bg=BG, fg="#BBBDD0",
@@ -9862,6 +9897,9 @@ def run(args):
     geo_state = GeoFlowState()
     barcode_smooth = BarcodeSmooth()
     organisation = OrganisationObserver()
+    relations = relational_motion.Background(archive_root=os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runs", "relations"),
+        train_between_runs=True)
     # The physics of the dish (faraday.py): which waves belong at this
     # frequency, and how much of the wave energy the Faraday pattern carries.
     # Its scale is the dish's size, and so is every reading below's: the
@@ -9872,6 +9910,7 @@ def run(args):
     # Live, like the modes: saving faraday.py moves this onto the new code
     # without a restart, keeping the silent dish and what it has learned.
     pat_lines = PatternLines()
+    evenness = Symmetry()                       # how much of a mandala it is (symmetry.py)
     physics = live.Live(lambda: FaradayReader(dish_mm=dish_mm0,
                                               depth_mm=float(getattr(args, "depth_mm", None) or 5.0)))
     # The mode analysis (modes.py): which solutions of the wave equation the
@@ -10252,14 +10291,19 @@ def run(args):
     # The remote control (rig_control.py): programs on this Mac can ask what
     # the finder is doing and press its buttons (find at a frequency, stop,
     # snapshot, quit); the commands are carried out here, between frames.
+    # Only one finder can have the port. A second one says so, leaves the website
+    # to the first, and takes over when that one closes.
     control = None
+    _control_try = time.perf_counter()
     if getattr(args, "control_port", 0):
         try:
             control = rig_control.ControlServer(args.control_port)
             print(f"  Control   : 127.0.0.1:{control.port} (programs on this Mac; token in "
                   f"{rig_control.CONTROL_FILE})")
         except OSError as e:
-            print(f"  Control   : off ({e})")
+            print(f"  Control   : off ({e}). Another finder is probably open: the website stays "
+                  f"with that one, and this one takes over when it closes.")
+    display._web_mine = control is not None
     _control_t = -1.0
     _snapshot_wanted = None
     _live_frame_t = 0.0          # when the website's live picture was last handed over
@@ -10288,6 +10332,7 @@ def run(args):
             "definition": (None if teach is None else float(teach[0])),
             "stillness": (None if teach is None else float(teach[1])),
             "motion": getattr(controller, "_last_motion_x", None),
+            "symmetry": getattr(controller, "even", None),
             "faraday": (physics.latest or {}).get("definition"),
             "bands_mm": (physics.latest or {}).get("peak_mm"),
             "dish_mm": physics.dish_mm,
@@ -10299,6 +10344,7 @@ def run(args):
                        "shapes": [(m, nn, round(A * 1000, 1), round(a, 1), round(sh, 3))
                                   for m, nn, A, a, _k, sh in (L.get("held") or [])[:4]],
                        "error": vision.broken is not None},
+            "relations": relations.latest,
             "tally": {str(k): dict(v) for k, v in tb.items()},
             "tally_text": (controller.tally_text() if hasattr(controller, "tally_text") else None),
             "answers": len(getattr(controller, "results", []) or []),
@@ -10314,6 +10360,15 @@ def run(args):
             dt_frame = t0 - _prev_frame_t
             _prev_frame_t = t0
             learner_live.check()      # a saved learner file takes over here
+            if control is None and getattr(args, "control_port", 0) and t0 - _control_try >= 3.0:
+                _control_try = t0
+                try:
+                    control = rig_control.ControlServer(args.control_port)
+                    display._web_mine = True
+                    print(f"  [CONTROL] the other finder has closed: this one has the website now "
+                          f"(127.0.0.1:{control.port})")
+                except OSError:
+                    pass
             if control is not None:
                 for _cmd in control.pending():
                     print(f"  [CONTROL] {_cmd['cmd']}" + (f" {_cmd['hz']:g} Hz" if _cmd["cmd"] == "find" else ""))
@@ -10594,10 +10649,18 @@ def run(args):
             if web_crop is not None:
                 organisation.update(web_crop, time.monotonic(), float(driver.amp),
                                     (float(driver.freq), cx_d, cy_d, r_d), mixed=_mixed)
+                relations.update(web_crop, float(driver.freq), float(driver.amp), _cam_t,
+                                 view=(cx_d, cy_d, r_d), mixed=_mixed,
+                                 record=display.relations_record.get(),
+                                 phase=(cycle_view.speed[6] if cycle_view.speed else None))
             _pcrop = dish_crop(gray, cx_d * orig_w / PW, cy_d * orig_h / PH,
                                max(r_d * min(orig_w / PW, orig_h / PH), 8.0), res=FaradayReader.RES)
             pat_lines.update(gray, cx_d * orig_w / PW, cy_d * orig_h / PH,
                          max(r_d * min(orig_w / PW, orig_h / PH), 8.0), float(driver.freq), time.monotonic())
+            if float(driver.amp) > 0:
+                evenness.update(gray, cx_d * orig_w / PW, cy_d * orig_h / PH,
+                                max(r_d * min(orig_w / PW, orig_h / PH), 8.0),
+                                float(driver.freq), float(driver.amp), time.monotonic())
             if _pcrop is not None:
                 physics.update(_pcrop, float(driver.freq), float(driver.amp),
                                view=(cx_d, cy_d, r_d), mixed=_mixed)
@@ -11170,6 +11233,10 @@ def run(args):
                     else:                       # music in the water, or no look yet
                         controller.faraday = (physics.latest["definition"]
                                               if physics.latest is not None else None)
+                    # Its symmetry over the last seconds at this drive: which of
+                    # the still patterns is a mandala. Not while music plays.
+                    controller.even = (None if _mixed else
+                                       evenness.lately(float(driver.freq), float(driver.amp), time.monotonic()))
                     controller.flow_strength = (_div_reading.now[2] if _div_reading is not None
                                                 and _div_reading.now is not None else None)
                     controller.standing = (_div_reading.now[1] if _div_reading is not None
@@ -11423,6 +11490,7 @@ def run(args):
                 analysis.status() if (analysis.latest is not None or analysis.error is not None)
                 else mode_view.status(float(driver.freq)))
             display._kinds.set(kinds_view.status())
+            display._relations.set(relations.status())
             # The dish's divergence (the Masked panel's Flow view), every
             # frame whether the view is on or not: the [DIV] readings are
             # taken from it. Shown only while the Flow switch is on.
@@ -11523,7 +11591,7 @@ def run(args):
                     display._web = web_snapshot(controller, scorer, stats, smooth if new_tda or display._web is None else None, tda_mask,
                                                 hg_mem, state["freq"], _live, panel_st, vision,
                                                 old=display._web,
-                                                neurons=getattr(display, "water_neurons", None))
+                                                neurons=getattr(display, "water_neurons", None), relations=relations)
                 except Exception as _e:
                     if not display._web_err:
                         print(f"  [WEB] graphs: {_e}")
@@ -11709,6 +11777,7 @@ def run(args):
         print("\n  Interrupted.")
     finally:
         driver.stop()
+        relations.close()
         if control is not None:
             control.close()
         composer.all_off()

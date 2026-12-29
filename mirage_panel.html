@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cymagic · Mirage</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#10121b;color:#e6eaf3}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0 auto;max-width:1200px;padding:32px 24px}header{display:flex;align-items:center;justify-content:space-between;gap:16px}h1{font-size:28px;font-weight:650;margin:0}h1 span{color:#8cd5bc}p{line-height:1.6;color:#a9b3c9}.tag{border:1px solid #354d46;color:#9ce1c7;border-radius:20px;padding:7px 14px;font-size:13px}.tools{display:flex;gap:10px;flex-wrap:wrap;margin:24px 0}button,.file{font:inherit;cursor:pointer;padding:11px 16px;border-radius:9px;border:1px solid #384157;background:#1b2232;color:#e6eaf3}button.active{background:#244e40;border-color:#6cb795}.file input{display:none}.layout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(280px,1fr);gap:20px}.card{background:#171c29;border:1px solid #2b3449;border-radius:14px;padding:20px}.view{min-height:360px;display:flex;align-items:center;justify-content:center;background:#0b0e15;border-radius:9px;overflow:hidden}.view img{display:block;max-width:100%;max-height:580px}#empty{padding:24px;max-width:360px;text-align:center;color:#95a1ba}.status{font-weight:600;color:#b5dccc;margin-bottom:12px}h2{font-size:16px;margin:0 0 16px}h3{font-size:12px;letter-spacing:.08em;color:#8fa0bf;text-transform:uppercase;margin:24px 0 10px}ul{padding:0;list-style:none;margin:0}li{padding:9px 0;border-bottom:1px solid #293044}.small{font-size:13px;color:#96a4bd}#meta{margin:14px 0 0;line-height:1.7}.notice{font-size:13px;margin:22px 0}.error{color:#ffbb9d}details{margin-top:24px}summary{cursor:pointer;color:#9eabc1}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;max-height:300px;overflow:auto}#source{font-size:13px;color:#a5b4cb;margin:12px 0 0}.label{color:#8cd5bc}footer{font-size:12px;color:#7e8ba6;margin-top:24px}@media(max-width:750px){.layout{grid-template-columns:1fr}body{padding:24px 16px}header{align-items:flex-start}.tag{white-space:nowrap;font-size:11px}}
+</style>
+<header><h1>cymAGIc <span>Mirage</span></h1><span class="tag">Local vision</span></header>
+<p>Read the dish camera with a small vision model.</p>
+<div class="tools">
+ <button id="live">Live camera</button><button id="pause">Pause</button>
+ <button id="sample">Try saved dish</button>
+ <label class="file">Choose image<input id="file" type="file" accept="image/*"></label>
+</div>
+<div class="layout">
+ <section class="card"><div id="status" class="status" role="status">Connecting…</div>
+ <div class="view"><img id="picture" alt="Image analyzed by Mirage" hidden><div id="empty">Start the Cymagic resonance finder to read its camera, or try a saved dish image.</div></div>
+ <div id="source"></div></section>
+ <section class="card"><h2>What Mirage sees</h2>
+ <h3>Objects</h3><ul id="objects"><li class="small">Waiting for an image</li></ul>
+ <h3>Text</h3><ul id="text"><li class="small">Waiting for an image</li></ul>
+ <div id="meta" class="small"></div>
+ <details><summary>Full observation</summary><pre id="raw">No observation yet</pre></details></section>
+</div>
+<p class="notice">Mirage’s object labels are general visual observations. Cymagic’s physics measurements continue to judge the wave pattern and control the drive.</p>
+<footer>Runs on this Mac · 2 CPU threads · one reading at most every 3 seconds · images stay local</footer>
+<script>
+const session='__MIRAGE_SESSION__';
+const $=id=>document.getElementById(id);
+async function request(path,body,type='application/json'){
+ const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'X-Mirage-Session':session,'Content-Type':type},body:body===undefined?undefined:(type==='application/json'?JSON.stringify(body):body)});
+ const data=await response.json();if(!response.ok)throw Error(data.error||'Request failed');return data;
+}
+function list(id,items,empty){const element=$(id);element.replaceChildren();for(const value of items){const row=document.createElement('li');row.textContent=value;element.append(row)}if(!items.length){const row=document.createElement('li');row.className='small';row.textContent=empty;element.append(row)}}
+let lastImage='';
+async function update(){try{
+ const state=await request('/api/state');$('status').textContent=state.status;$('status').classList.remove('error');
+ $('live').classList.toggle('active',state.mode==='live');$('pause').classList.toggle('active',state.mode==='paused');
+ const result=state.result;list('objects',(result?.objects||[]).map(o=>o.name||o.label||'Object'),result?'No objects detected':'Waiting for an image');
+ list('text',(result?.text||[]).map(t=>typeof t==='string'?t:(t.string||t.text||'')),result?'No text detected':'Waiting for an image');
+ $('raw').textContent=result?JSON.stringify(result,null,2):'No observation yet';
+ $('picture').hidden=!state.image;$('empty').hidden=!!state.image;
+ if(state.image&&state.image!==lastImage){$('picture').src='data:image/jpeg;base64,'+state.image;lastImage=state.image}
+ $('source').textContent=state.source||'';
+ $('meta').textContent=(state.model_ready?'Mirage ready':'Loading model')+' · '+state.peak_process_mb+' MB peak process memory'+(state.inference_ms!==undefined?'\nLast reading: '+state.inference_ms+' ms':'')+(state.updated?' · '+new Date(state.updated*1000).toLocaleTimeString():'');
+ }catch(error){$('status').textContent='Connection lost: '+error.message;$('status').classList.add('error')}finally{setTimeout(update,1000)}}
+async function action(path,body,type){try{await request(path,body,type)}catch(error){$('status').textContent=error.message;$('status').classList.add('error')}}
+$('live').onclick=()=>action('/api/mode',{mode:'live'});$('pause').onclick=()=>action('/api/mode',{mode:'paused'});$('sample').onclick=()=>action('/api/sample',{});
+$('file').onchange=async event=>{const file=event.target.files[0];if(file)await action('/api/image',await file.arrayBuffer(),file.type||'application/octet-stream');event.target.value=''};
+update();
+</script>
+</html>

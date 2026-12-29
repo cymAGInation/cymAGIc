@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live weaver</title>
+<style>
+  :root { color-scheme: dark; --ink: #e9ecf6; --soft: #8d95ad; --line: #232838; --key: #b9c8ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; background: #05060a; color: var(--ink); font: 15px/1.45 ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+         display: grid; grid-template-rows: 1fr auto; justify-items: center; }
+  #dish { position: relative; align-self: center; width: min(100vw, calc(100dvh - 118px)); aspect-ratio: 1; }
+  #dish > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #water { object-fit: cover; clip-path: circle(47%); opacity: .3; filter: grayscale(1) sepia(1) hue-rotate(185deg) saturate(1.4); }
+  #water:not([src]) { visibility: hidden; }
+  #dish.rest canvas { filter: brightness(.6) saturate(.75); }
+  footer { width: min(100vw, 1000px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 14px 20px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+  b { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .n { color: var(--soft); font-variant-numeric: tabular-nums; }
+  .n i { font-style: normal; color: var(--ink); }
+  label { display: flex; align-items: center; gap: 10px; color: var(--soft); }
+  input[type=range] { width: 90px; accent-color: #9fb4ff; }
+  #how { color: var(--soft); flex-basis: 100%; min-height: 1.45em; }
+  form { display: flex; align-items: center; gap: 8px; }
+  input[type=number] { width: 84px; font: inherit; color: var(--ink); background: #10131d; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+  button { font: inherit; font-weight: 600; color: #0a0d16; background: var(--key); border: 0; border-radius: 8px; padding: 8px 15px; cursor: pointer; }
+  button[type=button] { color: var(--ink); background: #1b2030; }
+  #kind { display: flex; margin-left: auto; background: #1b2030; border-radius: 8px; }
+  #kind button { background: none; color: var(--soft); }
+  #kind button[aria-pressed=true] { background: var(--key); color: #0a0d16; }
+  button:hover { filter: brightness(1.12); } :focus-visible { outline: 2px solid var(--key); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<div id="dish"><img id="water" alt=""></div>
+<footer>
+  <b id="hz">&nbsp;</b>
+  <span class="n"><i id="cross">0</i> crossings</span>
+  <span class="n"><i id="loops">0</i> loops</span>
+  <div id="kind" role="group" aria-label="How it weaves"><button type="button" data-kind="braid">Braid</button><button type="button" data-kind="lace">Lace</button></div>
+  <form id="player"><input id="tone" type="number" min="20" max="120" step="0.1" value="40.6" aria-label="Frequency in hertz"> Hz
+    <button>Play</button><button type="button" id="stop">Stop</button></form>
+  <label>Water <input id="under" type="range" min="0" max="100" value="30" aria-label="How much of the water shows behind the ropes"></label>
+  <span id="how" role="status"></span>
+</footer>
+<script src="braid_view.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), how = text => $("how").textContent = text;
+let kind = new URLSearchParams(location.search).get("kind") === "lace" ? "lace" : "braid", asked = 0;
+const words = head => {
+  if (head.trouble) return how(head.trouble[0].toUpperCase() + head.trouble.slice(1));
+  asked = head.playing ? 0 : asked;
+  $("hz").textContent = head.playing ? head.hz.toFixed(1) + " Hz" : "Quiet";
+  $("cross").textContent = head.crossings.toLocaleString(); $("loops").textContent = head.loops.toLocaleString();
+  $("dish").classList.toggle("rest", !head.playing);
+  if (kind === "lace") $("water").src = "water.jpg?" + Date.now();
+  how(head.playing ? (head.crossings < (kind === "lace" ? 600 : 80) ? "Raising the volume until the pattern comes up. That takes about a minute." : head.locked ? "Locked. Weaving the live water." : "Weaving the live water.")
+    : asked ? "Starting. The finder is getting ready."
+    : head.rests ? "The tone is off. This is the last pattern, " + head.rests.toFixed(1) + " Hz. Press Play to weave live." : "The tone is off. This is the last braid. Press Play to weave live.");
+};
+let views;
+function pick(k) {
+  kind = k; for (const b of $("kind").children) b.setAttribute("aria-pressed", b.dataset.kind === k);
+  for (const name in views) name === k ? views[name].start() : views[name].stop();
+  // The braid lies on the moving water: Dish Live's own small live picture, a little wider than the water.
+  $("water").style.transform = k === "braid" ? "scale(1.08)" : "none"; $("water").style.clipPath = k === "braid" ? "circle(43.5%)" : "circle(47%)";
+  if (k === "braid") $("water").src = "http://127.0.0.1:8780/stream"; else $("water").removeAttribute("src");
+}
+const tell = async (path, body) => {
+  try { const r = await fetch(path, { method: "POST", headers: { "X-Weaver": "1" }, body: JSON.stringify(body || {}) }); if (!r.ok) { how(await r.text()); return false; } return true; }
+  catch (e) { how("The weaver isn't answering."); return false; }
+};
+$("player").onsubmit = async e => { e.preventDefault(); if (await tell("play", { hz: +$("tone").value })) { asked = 1; how("Starting " + (+$("tone").value).toFixed(1) + " Hz."); } };
+$("stop").onclick = async () => { if (await tell("stop")) { asked = 0; how("Stopping the tone."); } };
+$("under").oninput = e => $("water").style.opacity = e.target.value / 100;
+$("kind").onclick = e => { const k = e.target.dataset.kind; if (k && k !== kind) pick(k); };
+$("water").onerror = () => $("water").removeAttribute("src");
+try {
+  views = { braid: new BraidView({ box: $("dish"), url: "braid", on: words, fit: 1 }), lace: new BraidView({ box: $("dish"), url: "weave", on: words, fit: 1 }) };
+  pick(kind);
+} catch (e) { how("This browser can't draw the ropes (" + e.message + ")."); }
+</script>
+</body>
+</html>

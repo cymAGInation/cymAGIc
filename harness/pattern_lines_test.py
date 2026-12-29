@@ -31,7 +31,7 @@ check("42 Hz full pattern", g(d, "pattern_amp0.20", "*")[::3], 0.7, 1)
 check("12-16 empty", [flip[k] for k in flip if k <= 30], 0, 0.1)
 check("12-16 rings", [flip[k] for k in flip if 40 <= k <= 50], 0, 0.3)
 check("12-16 full pattern", [flip[k] for k in flip if k >= 60], 0.7, 1)
-check("gallery, every note", [f for f in g(os.path.expanduser("~/.cymagic/gallery/*/*.jpg")) if not f.endswith("_s.jpg")], 0.5, 1)
+check("gallery, every note", [f for f in g(os.path.expanduser("~/cymAGInation/photos/*/*.jpg")) if not f.endswith("_s.jpg")], 0.5, 1)
 for f, low, high in (("2026-12-19_*_45.6Hz_amp0.0000.png", 0, 0.1), ("2026-12-18_154009_*.png", 0.5, 1)):
     for s in g(ROOT, "runs", "snapshots", f)[:1]:
         P.latest = None
