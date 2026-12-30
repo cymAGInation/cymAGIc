@@ -137,6 +137,8 @@ class LiveFit:
         self._geo_seen_t = -1e9
         self._band_votes = []     # which band each recent look found best
         self._lock_votes = []     # whether each recent look locked
+        self._board = []          # the guesses at this pattern, each tested on every look
+        self._shown = None        # the one of them that is shown
 
     # ── the lamp ──
     def _measure_lamp(self, S):
@@ -869,29 +871,181 @@ class LiveFit:
         out.setdefault("others", [])
         return out
 
-    def _geo_hold(self, geo, t):
-        """While the read matches: its shape held (turned to agree with what
-        is held: half a swing later the water is the same shape upside
-        down), and its height."""
-        c = geo["c"]
-        size = float(np.sqrt(c @ c))
-        H = self._geo
-        if H is None or H["band"] != geo["name"] or H["n"] != len(c):
-            H = self._geo = {"band": geo["name"], "n": len(c), "shape": None, "sizes": collections.deque()}
-        H["sizes"].append((t, size))
-        while H["sizes"] and t - H["sizes"][0][0] > self.HOLD_S:
-            H["sizes"].popleft()
-        u = c / size if size > 0 else c
-        a, z = geo.get("win", (-1.0, 1.0))
-        if H["shape"] is None:
-            H["shape"] = u
-        else:
-            if float(u @ H["shape"]) < 0:
-                u, (a, z) = -u, (-z, -a)          # the same picture, the water turned over
-            H["shape"] = H["shape"] + self.HOLD * (u - H["shape"])
-        H.setdefault("wins", collections.deque()).append((t, (a, z)))
-        while H["wins"] and t - H["wins"][0][0] > self.HOLD_S:
-            H["wins"].popleft()
+    # ── one equation for one pattern (2026-12-30) ──
+    # Each look makes a fresh guess, and on a rich pattern several unlike
+    # guesses score about the same: the winner of one look was not the winner
+    # of the next, so a pattern locked for minutes showed a new equation every
+    # two or three seconds (at 40 Hz two of them had 0.15 in common). So the
+    # guesses are kept, and every look tests all of them the same way: the
+    # camera's daisies they explain, the light, the streaks. A guess is only
+    # judged on looks that came after it (a wrong one fits the picture it was
+    # made from, and nothing later: on simulated water 0.45 and then 0.00),
+    # and two guesses only on looks both were tested on. Another takes the
+    # shown one's place when it has done clearly better over several looks,
+    # or much better on each of the last few: then the pattern has changed.
+    GUESSES = 6            # kept at most
+    ALIKE = 0.8            # two guesses whose water is this alike are one
+    MEMORY = 0.96          # how much a look still counts one look later (about a minute)
+    PROVEN = 4             # looks shared before the better average counts ...
+    BETTER = 1.25          # ... and how much better it must be
+    CHANGED = 3            # looks running in which another did ...
+    MUCH = 1.5             # ... this much better: the pattern has changed
+    NOTHING = 0.05         # a score this small is none
+    STILL = 0.995          # the numbers shown stay as they are while the shape is this
+    STILL_SIZE = 0.12      # alike and its height within this share
+    _board = ()
+    _shown = None
+    _looks = 0
+
+    def _look(self, g, hz, t):
+        """What one look shows, for testing guesses: daisies, light, streaks."""
+        Dz = self._pool_daisies(t)
+        W, X, Y, _ = Dz.T if len(Dz) else (np.zeros(0),) * 4
+        R, n = self.radius_mm, self.WORK
+        inner = np.hypot(X, Y) < self.INNER * R
+        seen = int(inner.sum())
+        rng = np.random.default_rng(0)
+        rr = self.INNER * R * np.sqrt(rng.uniform(0, 1, (30, seen)))
+        th = rng.uniform(0, 2 * math.pi, (30, seen))
+        light, inw = self._light_map(g, self.FIT_PX)
+        tx, ty, w = self._streaks(g)
+        mmw, cg = R / (self.WATER * n / 2.0), (n - 1) / 2.0
+        yy, xx = np.mgrid[:n, :n]
+        use = np.hypot((xx - cg) * mmw, (yy - cg) * mmw) < 0.8 * R
+        w = w * use / max(float(w[use].mean()), 1e-9)
+        idx = np.flatnonzero(use.ravel())
+        return {"X": X, "Y": Y, "inner": inner, "seen": seen, "rx": rr * np.cos(th), "ry": rr * np.sin(th),
+                "light": light, "inw": inw, "T": (tx.ravel()[idx], ty.ravel()[idx], w.ravel()[idx]), "idx": idx}
+
+    def _test(self, e, L):
+        """One guess against one look; its score goes up with each daisy it
+        explains beyond chance (down with those it adds), how much better than
+        flat water it matches the light, and how well its streaks run."""
+        b, c = e["b"], e["dir"] * e["size"]
+        self._curvature_cols(b)
+        PX, PY, kind = self._level_points(b, c)
+        pin = np.hypot(PX, PY) < self.INNER * self.radius_mm
+        PX, PY, kind = PX[pin], PY[pin], kind[pin]
+        tol = 0.12 * 2 * math.pi / b["k"]
+        got, used = self._match(L["X"][L["inner"]], L["Y"][L["inner"]], PX, PY, tol)
+        tries = [self._match(x, y, PX, PY, tol)[0] for x, y in zip(L["rx"], L["ry"])]
+        chance = float(np.mean(tries)) if tries else 0.0
+        size = L["light"].shape[0]
+        lights = [(self._light_ncc(L["light"], L["inw"], self._lit(b, c, w, size), size), w)
+                  for w in ((-1.0, 1.0), (0.2, 1.0), (-1.0, -0.2))]
+        light, win = max(lights)
+        if "flat" not in L:
+            L["flat"] = max(0.0, self._light_ncc(L["light"], L["inw"], self._lit(b, 0 * c, (-1.0, 1.0), size), size))
+        agree = self._streak_agree(b, c, L["T"], L["idx"])
+        score = (2.0 * (got - chance) / max(len(PX) + L["seen"], 1)
+                 + max(0.0, light - L["flat"]) + max(0.0, agree))
+        return {"PX": PX, "PY": PY, "kind": kind, "used": used, "got": got, "made": len(PX), "seen": L["seen"],
+                "chance": chance, "chance_max": int(max(tries)) if tries else 0, "light": light, "win": win,
+                "agree": agree, "score": score}
+
+    def _surface(self, b, c):
+        """The water of c on a coarse grid, one size: for telling guesses apart."""
+        n = self.WORK
+        q = np.linspace(0, n - 1, 40).round().astype(int)
+        cg = (n - 1) / 2.0
+        yy, xx = np.meshgrid(q, q, indexing="ij")
+        inside = np.hypot(xx - cg, yy - cg) < 0.95 * self.WATER * n / 2.0
+        f = b["Phi"][(yy * n + xx)[inside]] @ c
+        return f / (float(np.sqrt(f @ f)) or 1.0)
+
+    def _worth(self, e, since=None):
+        """How well a guess has explained the looks after it (from look
+        number `since` on), the recent ones counting most."""
+        S = [(n, v) for n, v in e["scores"] if since is None or n >= since]
+        if not S:
+            return 0.0
+        w = self.MEMORY ** np.arange(len(S) - 1, -1, -1.0)
+        return float(w @ [v for _, v in S] / w.sum())
+
+    def _takes_over(self, e, now):
+        """Whether guess e has earned the shown one's place: (yes, and because
+        the pattern changed)."""
+        both = sorted({n for n, _ in e["scores"]} & {n for n, _ in now["scores"]})
+        run = self.CHANGED if now["tested"] >= 2 * self.CHANGED else 2          # a new guess is let go sooner
+        a, b = dict(e["scores"]), dict(now["scores"])
+        if len(both) >= run and all(a[n] > max(self.MUCH * b[n], self.NOTHING) for n in both[-run:]):
+            return True, True
+        return (len(both) >= self.PROVEN and self._worth(e, both[0])
+                > max(self.BETTER * self._worth(now, both[0]), self.NOTHING)), False
+
+    def _settle(self, geo, g, hz, t):
+        """This look's guess joins the others, all are tested on this look, and
+        what is shown is the one that has held up best. Returns the look as
+        that guess explains it."""
+        board = self._board = list(self._board or [])
+        size = float(np.sqrt(geo["c"] @ geo["c"]))
+        if geo["locked"] and size > 0:
+            f, u = self._surface(geo["b"], geo["c"]), geo["c"] / size
+            near = max(board, key=lambda e: abs(float(e["f"] @ f)), default=None)
+            if near is not None and abs(float(near["f"] @ f)) >= self.ALIKE:
+                near["sizes"].append(size)
+                if near["b"] is geo["b"]:                  # the same shapes: the numbers averaged
+                    near["n"] += 1
+                    v = near["dir"] + (u * (1.0 if float(u @ near["dir"]) >= 0 else -1.0) - near["dir"]) / near["n"]
+                    near["dir"] = v / (float(np.sqrt(v @ v)) or 1.0)
+                    near["f"] = self._surface(near["b"], near["dir"])
+                near["size"] = float(np.median(near["sizes"]))
+            else:
+                if len(board) >= self.GUESSES:
+                    out = min((e for e in board if e is not self._shown),
+                              key=lambda e: self._worth(e) if e["scores"] else 1e9)
+                    board[:] = [e for e in board if e is not out]          # (not .remove: that compares the arrays in them)
+                board.append({"b": geo["b"], "dir": u, "f": f, "n": 1, "size": size, "wins": [],
+                              "sizes": collections.deque([size], maxlen=40), "scores": collections.deque(maxlen=60), "born": t, "tested": 0, "name": geo["name"],
+                              "flow": bool(geo.get("flow")), "wave_hz": geo["wave_hz"], "told": None,
+                              "how": {k: geo[k] for k in ("nfold", "nscore", "alpha", "mscore", "mirrored", "kf") if k in geo}})
+        if not board:
+            return geo
+        L = self._look(g, hz, t)
+        self._looks += 1
+        for e in board:
+            r = e["r"] = self._test(e, L)
+            if e["born"] < t:
+                e["tested"] += 1
+                e["scores"].append((self._looks, r["score"]))
+            e["wins"] = (e["wins"] + [r["win"]])[-9:]
+        now = self._shown if any(e is self._shown for e in board) else board[-1]
+        better = [(self._worth(e, self._looks - self.CHANGED + 1), new, e) for e in board if e is not now
+                  for yes, new in [self._takes_over(e, now)] if yes]
+        if better:
+            _, new, now = max(better, key=lambda x: x[0])
+            if new:                                        # what came before was another pattern
+                for e in board:
+                    e["scores"] = collections.deque(list(e["scores"])[-self.CHANGED:], maxlen=60)
+        elif len(now["scores"]) >= 2 and max(v for _, v in list(now["scores"])[-2:]) < self.NOTHING:
+            # it explains nothing any more: whichever explains these looks,
+            # or else this look's own guess, until one proves itself
+            late = self._looks - 1
+            best = max(board, key=lambda e: self._worth(e, late))
+            now = best if self._worth(best, late) > self.NOTHING else next((e for e in board if e["born"] == t), now)
+        self._shown = now
+        # its numbers, held still while they say the same water
+        told = now["told"]
+        if (told is None or abs(float(told[0] @ now["dir"])) < self.STILL
+                or abs(now["size"] / told[1] - 1.0) > self.STILL_SIZE):
+            told = now["told"] = (now["dir"].copy(), now["size"])
+        r = now["r"]
+        win = max(set(now["wins"]), key=now["wins"].count)
+        other = max([L["flat"]] + [e["r"]["light"] for e in board if abs(float(e["f"] @ now["f"])) < 0.5])
+        by_daisies = r["got"] >= 4 and r["got"] > r["chance_max"]
+        # (it already beat the other guesses, over many looks: here it need
+        # only fit this one better than flat water would)
+        by_light = ((r["agree"] >= self.STREAK_MIN and r["got"] >= r["chance"])
+                    or (r["light"] >= self.MIN_LIGHT and r["light"] - L["flat"] >= self.MARGIN))
+        self._geo = {"band": now["name"], "n": len(told[0]), "shape": told[0],
+                     "sizes": collections.deque([(t, told[1])]), "wins": collections.deque([(t, win)])}
+        out = dict(geo, name=now["name"], wave_hz=now["wave_hz"], b=now["b"], c=told[0] * told[1], win=win,
+                   light=r["agree"] if now["flow"] else r["light"], light_flat=0.0 if now["flow"] else other,
+                   by_daisies=by_daisies, by_light=by_light, locked=by_daisies or by_light, flow=now["flow"],
+                   others=[] if now["flow"] or geo.get("flow") else geo.get("others", []),
+                   X=L["X"], Y=L["Y"], inner=L["inner"], **now["how"])
+        out.update({k: r[k] for k in ("PX", "PY", "kind", "used", "got", "made", "chance", "chance_max", "seen")})
+        return out
 
     FIT_PX = 64            # the redraw-judged search works on a picture this size
     MIN_LIGHT = 0.2        # ... and counts as a match from this NCC, and MARGIN past the
@@ -1501,10 +1655,10 @@ class LiveFit:
             self._daisy_t = t
             geo = self._geo_read(g, float(drive_hz), t)
             if geo["b"] is not None:
+                geo = self._settle(geo, g, float(drive_hz), t)
                 self._lock_votes = ((self._lock_votes or []) + [bool(geo["locked"])])[-6:]
                 if geo["locked"]:
                     self._geo_t = t
-                    self._geo_hold(geo, t)
                 if geo["locked"] or len(geo["daisies"]) >= 3 or t - self._geo_t <= self.HOLD_S:
                     self._geo_latest = self._geo_reading(geo, g, t, float(drive_hz))
                     self._geo_seen_t = t

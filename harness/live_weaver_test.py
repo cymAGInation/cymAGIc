@@ -14,6 +14,7 @@ import urllib.request
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import braid
 import live_weaver as lw
 
 lw.phase_view.SAY_S = 1e20
@@ -77,7 +78,7 @@ class WeaverTest(unittest.TestCase):
         self.braider = lw.Braider(self.water, log=lambda s: self.fail(s))
         self.server = lw.serve(self.weaver, 0, self.braider)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        for job in (self.weaver.watch, self.weaver.work, self.braider.work):
+        for job in (self.weaver.watch, self.weaver.work, self.braider.work, self.braider.rocking):
             threading.Thread(target=job, args=(self.stop,), daemon=True).start()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -165,7 +166,14 @@ class WeaverTest(unittest.TestCase):
         size = int.from_bytes(data[:4], "little")
         head = json.loads(data[4:4 + size])
         xy = np.frombuffer(data, "<u2", 2 * head["points"], 4 + size).reshape(-1, 2) * head["side"] / 65535
-        self.assertEqual(len(data), 4 + size + 6 * head["points"])
+        many, ends = head["points"], 4 + size + 6 * head["points"]
+        if head["names"] == "new":                                   # last of all: who is who (every point once), and the colours
+            ways = np.frombuffer(data, "<u2", 4 * many // 22, len(data) - many - 4 * many // 11).reshape(-1, 2)
+            who = np.stack(braid.points(ways)[:2], 1)
+            self.assertEqual(len(np.unique(who, axis=0)), many)
+            self.edge = who[:, 0] // 4
+        rows = {"new": many, "some": np.isin(self.edge, head.get("fresh", [])).sum()}.get(head["sway"], 0)
+        self.assertEqual(len(data), ends + 13 * rows + (many + 4 * many // 11) * (head["names"] == "new"))
         return n, head, xy
 
     def test_the_braid_page(self):
@@ -186,6 +194,47 @@ class WeaverTest(unittest.TestCase):
         while not head["trouble"]:
             n, head, b = self.braid(n)
         self.assertFalse(head["playing"])
+
+    def test_the_ropes_rock_with_the_water(self):
+        n, head, _ = self.braid(0)
+        until = time.monotonic() + 25
+        while head["sway"] != "new" and time.monotonic() < until:
+            n, head, _ = self.braid(n)
+        self.assertEqual(head["sway"], "new")
+        self.assertEqual(self.braid(0)[1]["sway"], "new")            # a newcomer gets it too
+        self.assertIn(self.braid(n)[1]["sway"], ("same", "new"))     # who has it isn't sent it again
+        self.water.amp = 0.                                          # the tone stops: the ropes come to rest
+        while head["playing"]:
+            n, head, _ = self.braid(n)
+        self.assertIsNone(head["sway"])
+
+    def test_a_mend_sends_only_what_is_new(self):
+        """Another ring comes: who has seen the braid before gets the new names, and the movement of just the new pieces."""
+        n, head, _ = self.braid(0)
+        until = time.monotonic() + 30
+        while head["sway"] is None and time.monotonic() < until:
+            n, head, _ = self.braid(n)
+        first, known, seen = head["weave"], set(self.edge.tolist()), []
+        real, cut = self.braider.braid._mend, []
+        def once(threads, g, now, dt):                               # as if the longest thread had been gone for long
+            if not cut:
+                cut.append(1)
+                self.braider.braid.absent[:] = 99.
+                threads = sorted(threads, key=lambda t: len(t[2]))[:-1]
+            return real(threads, g, now, dt)
+        self.braider.braid._mend = once
+        while time.monotonic() < until and len(seen) < 2:
+            n, head, _ = self.braid(n)
+            if head["names"] == "new":
+                now = set(self.edge.tolist())
+                if head["sway"] == "some":
+                    self.assertEqual(set(head["fresh"]), now - known)
+                seen.append(len(now & known) / len(now))
+                known = now
+        self.assertGreater(head["weave"], first)
+        self.assertGreater(min(seen), .7)                            # nearly all of it is the same rope
+        self.assertEqual(self.braid(0)[1]["names"], "new")           # a newcomer gets every name
+        self.assertEqual(self.braid(n)[1]["names"], "same")
 
     def test_a_still_pattern_keeps_its_weave(self):
         """Two weaves of one still pattern lie on each other, whatever moments the camera caught."""

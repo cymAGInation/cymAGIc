@@ -55,7 +55,7 @@ const words = head => {
   $("cross").textContent = head.crossings.toLocaleString(); $("loops").textContent = head.loops.toLocaleString();
   $("dish").classList.toggle("rest", !head.playing);
   if (kind === "lace") $("water").src = "water.jpg?" + Date.now();
-  how(head.playing ? (head.crossings < (kind === "lace" ? 600 : 80) ? "Raising the volume until the pattern comes up. That takes about a minute." : head.locked ? "Locked. Weaving the live water." : "Weaving the live water.")
+  how(head.playing ? (head.crossings < (kind === "lace" ? 600 : 45) ? "Raising the volume until the pattern comes up. That takes about a minute." : head.locked ? "Locked. Weaving the live water." : "Weaving the live water.")
     : asked ? "Starting. The finder is getting ready."
     : head.rests ? "The tone is off. This is the last pattern, " + head.rests.toFixed(1) + " Hz. Press Play to weave live." : "The tone is off. This is the last braid. Press Play to weave live.");
 };

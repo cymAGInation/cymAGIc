@@ -26,6 +26,7 @@ from skimage.segmentation import watershed
 
 EIGHT = np.ones((3, 3), int)
 AROUND = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]
+ASIDE = 1 << 15   # in weave()'s names: the two strands run side by side here
 GRAIN = 4.0       # gray levels: a thread fainter than this against its surroundings is the camera's grain
 # fine: smoothing (px); depth: how much darker a cell is than its rim; every: px between crossings;
 # merge: corners closer than this are one; thin, wide: half a strand's width, faintest to brightest
@@ -69,9 +70,49 @@ def _relief(pic, inside, fine):
     return (g - far) / (np.sqrt(np.maximum(wide((g - far) ** 2), 0)) + .15 * g[inside].std() + GRAIN)
 
 
-def _net(g, inside, depth):
-    """The threads as lines one pixel wide: the rims of the dark cells."""
-    marks, _ = ndi.label(h_minima(np.where(inside, g, -9), depth), EIGHT)
+def holes(g, inside, least=.05):
+    """The barcode of the picture's dark holes: rows (y, x of its darkest spot, length of its bar), the longest first.
+    A bar goes from the bottom of the hole to the lowest place in the bright wall round it, where on the way up it
+    runs together with a deeper one. The dish's edge is no wall. (GUDHI's cubical complex, as in the finder.)"""
+    import gudhi
+    few = max(1, len(g) // 240)                  # the relief is smooth: half the size will do
+    n = len(g) // few
+    small = cv2.resize(np.where(inside, g, -9).astype(np.float32), (n, n), interpolation=cv2.INTER_AREA) if few > 1 else np.where(inside, g, -9)
+    small = small.astype(np.float64)
+    whole = gudhi.CubicalComplex(top_dimensional_cells=small)
+    whole.compute_persistence(min_persistence=least)
+    pairs = whole.cofaces_of_persistence_pairs()[0]
+    if not len(pairs) or not len(pairs[0]):
+        return np.zeros((0, 3))
+    born, gone = pairs[0].T
+    y, x = np.unravel_index(born, small.shape, order="F")
+    level = small.ravel(order="F")
+    out = np.stack([(y + .5) * few - .5, (x + .5) * few - .5, level[gone] - level[born]], 1)
+    return out[np.argsort(-out[:, 2])]
+
+
+def cells(g, inside, wells):
+    """Which of these holes (y, x) each spot of the picture belongs to: their number, or 0 for the first where there is none."""
+    few = max(1, len(g) // 240)
+    small = cv2.resize(np.where(inside, g, -9).astype(np.float32), (len(g) // few,) * 2, interpolation=cv2.INTER_AREA)
+    marks = np.zeros(small.shape, np.int32)
+    y, x = np.rint(np.asarray(wells) / few).astype(int).clip(0, len(small) - 1).T
+    marks[y, x] = np.arange(1, len(marks[y, x]) + 1)
+    water = cv2.resize(inside.astype(np.uint8), small.shape, interpolation=cv2.INTER_NEAREST) > 0
+    marks[~water] = len(y) + 1
+    of = watershed(np.where(water, small, small[water].min() - 1), marks)
+    of = np.where(of > len(y), 1, of) - 1
+    return cv2.resize(of.astype(np.float32), g.shape, interpolation=cv2.INTER_NEAREST).astype(int)
+
+
+def _net(g, inside, depth, wells=None):
+    """The threads as lines one pixel wide: the rims of the dark cells (of these `wells` (y, x), or of all deeper than `depth`)."""
+    if wells is None:
+        marks, _ = ndi.label(h_minima(np.where(inside, g, -9), depth), EIGHT)
+    else:
+        marks = np.zeros(g.shape, np.int32)
+        y, x = np.rint(wells).astype(int).clip(0, len(g) - 1).T
+        marks[y, x] = np.arange(1, len(wells) + 1)
     marks[~inside] = marks.max() + 1
     return skeletonize((watershed(np.where(inside, g, g[inside].min() - 1), marks, watershed_line=True) == 0) & inside)
 
@@ -168,43 +209,71 @@ def turns(edges, half=8):
     return turn
 
 
-def weave(edges, thick, apart=1.75, half=8, turn=None):
+def weave(edges, thick, apart=1.75, half=8, turn=None, names=None, crossed=None, flipped=None):
     """Closed loops: rows (y, x, half width, height), height +1 where it goes over and -1 under.
 
     Round every corner a strand runs from the middle of one edge to the middle of the
     next one round. It goes over where it starts and under where it ends; at the middle of
     an edge it carries on, at the same height, on the other side. So heights always alternate.
-    Half an edge is `half` steps. `turn` (from turns()) keeps the same loops while the edges move."""
+    Half an edge is `half` steps. `turn` (from turns()) keeps the same loops while the edges move.
+    `crossed`, yes or no for every edge: along the others the two strands run side by side, and over and
+    under alternate from one crossing to the next. `flipped`, yes or no for every edge: at that crossing the other
+    strand goes over than by that rule.
+    `names`, a number for every edge: also returns, for each loop, which half edges it runs along: a row
+    (coming, going) for every 2 half + 1 points. They come to a corner from the middle (steps half .. 0) and go
+    on (0 .. half - 1), and the number is 4 name + 2 end + side, + ASIDE where the strands don't cross."""
     if not edges:
-        return []
+        return [] if names is None else ([], [])
     out = _halves(edges, half)
     turn = turns(edges, half) if turn is None else np.asarray(turn)
+    over = np.ones(len(edges), bool) if crossed is None else np.asarray(crossed, bool)
     go = ndi.gaussian_filter1d(np.gradient(out, axis=1), 1., axis=1, mode="nearest")
     go /= np.hypot(go[..., 0], go[..., 1])[..., None] + 1e-9
     thick = np.repeat(np.asarray(thick, float), 2)
-    beside = apart * thick[:, None] * np.sin(np.pi / 2 * np.clip(np.arange(half, -1, -1) / (.8 * half), 0, 1))
-    beside = beside[..., None] * np.stack([go[..., 1], -go[..., 0]], -1)
+    aside = np.where(np.repeat(over, 2)[:, None], np.sin(np.pi / 2 * np.clip(np.arange(half, -1, -1) / (.8 * half), 0, 1)), 1.)
+    beside = (apart * thick[:, None] * aside)[..., None] * np.stack([go[..., 1], -go[..., 0]], -1)
     ending = np.empty(len(turn), int)
     ending[turn] = np.arange(len(turn))
     width = np.broadcast_to(thick[:, None, None], (len(thick), half + 1, 1))
     piece = np.concatenate([np.concatenate([out - beside, width], -1)[:, ::-1], np.concatenate([out + beside, width], -1)[turn]], 1)
     height = np.broadcast_to(np.cos(np.pi * np.linspace(0, 1, 2 * half + 2))[None, :, None], piece.shape[:2] + (1,))
     piece = np.concatenate([piece, height], -1)
-    turn, ending, done, loops = turn.tolist(), ending.tolist(), set(), []
+    if names is not None:
+        called = 2 * (2 * np.repeat(np.asarray(names), 2) + np.tile([0, 1], len(edges))) + ASIDE * ~np.repeat(over, 2)
+        called = np.stack([called, called[turn] + 1], 1)
+    turn, ending, crosses, done, loops, ways = turn.tolist(), ending.tolist(), over.tolist(), set(), [], []
     for start in range(len(turn)):
         if start in done:
             continue
-        ahead, back, now = [], [], start
+        run, back, now, turned = [], [], start, False
         while now not in done:
             done.add(now)
-            ahead.append(now)
-            now = ending[turn[now] ^ 1]                     # under the middle of an edge, and on, the other way along
-            done.add(now)
-            back.append(now)
-            now ^= 1                                        # over the middle of an edge, and on
-        both = np.stack([piece[ahead][:, :-1], piece[back][:, ::-1][:, :-1]], 1)
-        loops.append(both.reshape(-1, 4))
-    return loops
+            run.append(now)
+            back.append(turned)
+            end = now if turned else turn[now]              # it comes to the middle of this edge: over it if turned, else under;
+            if crosses[end >> 1]:                           # and on, the other way along
+                turned = not turned
+            now = ending[end ^ 1] if turned else end ^ 1
+        run, back = np.array(run), np.array(back)
+        loop = piece[run]
+        loop[back] = loop[back, ::-1]
+        loop = loop[:, :-1].reshape(-1, 4)
+        if crossed is not None:
+            step = 2 * half + 1
+            on = np.where(back, np.asarray(turn)[run], run) >> 1                # the edge in whose middle each piece begins
+            meets = np.flatnonzero(over[on])                                    # the pieces that begin at a crossing
+            loop[:, 3] = 0
+            for m in meets:                                 # high or low just at the crossing, level between
+                near = np.arange(-step + 1, step)
+                rows = (m * step + near) % len(loop)
+                rise = (-1 if back[m] != (flipped is not None and bool(flipped[on[m]])) else 1) * np.cos(np.pi / 2 * near / step)
+                loop[rows, 3] = np.where(np.abs(rise) > np.abs(loop[rows, 3]), rise, loop[rows, 3])
+        loops.append(loop)
+        if names is not None:
+            way = called[run]
+            way[back] = way[back, ::-1]
+            ways.append(way)
+    return loops if names is None else (loops, ways)
 
 
 def rope(loop, step):

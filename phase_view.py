@@ -60,16 +60,21 @@ it, and the same is read from the pictures in scrambled order, which make no
 lasting lines. Watch-only.
 
 WOVEN (2026-12-28: "they don't really look like knots, those are just dots"): the panel
-draws the pattern itself as knotwork (knotwork.py), the bright threads as ropes that
-go over and under each other, coloured by the moment of the cycle each spot lights
-up (pale where it hardly changes). Where the threads run, their thickness and their
-colour are the water's; the over and under is the weaving rule, not a reading. The
-knot points above stay in the words beside it. save() also writes the full-size
-weave, every thread of the lace, next to the cycle colours.
+draws the pattern itself as knotwork, the bright threads as strands that go over and
+under each other, coloured by the moment of the cycle each spot lights up (pale where
+it hardly changes). Since 2026-12-29 it is the website's braid (knot_panel.py, braid.py):
+the same strands over time, carried along with the water, only between the holes the
+persistence barcode calls real; before, it was woven afresh every 3 s and all of it
+jumped. The same knot has a window of its own, as smooth as the website (this panel is
+only drawn once a round of the finder's loop). Where the threads run, their thickness and their colour are the water's; the
+over and under is the weaving rule, not a reading. The knot points above stay in the
+words beside it. save() also writes a full-size weave, every thread of the lace
+(knotwork.py), next to the cycle colours.
 
 The confirmed speed steers the two-edge learner. Saving this file updates a running finder.
 """
 import collections
+import importlib.util
 import math
 import os
 import threading
@@ -78,6 +83,11 @@ import time
 import numpy as np
 
 import knotwork
+
+# knot_panel.py, the one beside this file, read afresh: saving this file makes a running finder take over that one too.
+_beside = importlib.util.spec_from_file_location("knot_panel", os.path.join(os.path.dirname(os.path.abspath(__file__)), "knot_panel.py"))
+knot_panel = importlib.util.module_from_spec(_beside)
+_beside.loader.exec_module(knot_panel)
 
 try:
     import cv2
@@ -88,7 +98,6 @@ RES = 240         # the dish square kept per frame (the panel is about this size
 SMALL = 72        # the size the loop is found at
 WINDOW = 40       # frames looked at together (about 5 s at the rig's 8 fps)
 EVERY_S = 1.0     # how often the picture is worked out again, while it is shown
-WEAVE_S = 3.0     # and how often it is woven again (on its own thread: about half a second of work)
 LACE_MAX = 1800   # px: the biggest full-size weave
 JUDGE_S = 2.0     # how often the half-speed reading is taken
 SAY_S = 10.0      # how often it is written to the log
@@ -137,9 +146,9 @@ class PhaseView:
         self.amp = None
         # The pattern woven into knots (see the top).
         self.phi = None              # each picture's moment of the cycle, as last worked out
-        self.woven = None            # (picture, crossings, loops)
-        self._weaver = None          # the thread at work
-        self._weave_at = 0.0
+        self.woven = None            # (picture, crossings, strands)
+        self.knot = knot_panel.Panel()      # draws it, in a program and a window of its own while it is shown
+        self._dyed = None            # the cycle's colours it was last given
         # Knot points and the braid (see the top).
         self.knot_pts = None         # this picture's knot points: rows (x, y, turn) at RES
         self.knot_twin = 0           # how many the scrambled pictures gave
@@ -172,8 +181,9 @@ class PhaseView:
             self.speed = None
             self.tally = None
             self.rgb = self.share = None
-            self.phi = self.woven = None
-            self._weave_at = 0.0
+            self.phi = None
+            if key is None:
+                self.knot.rest()     # (at another frequency the knot goes on from the one that is there)
             self._judged = 0.0
         elif self.amp is not None and self.amp != float(amplitude):
             # A nudge of the amplitude: the colour picture keeps its pictures
@@ -191,6 +201,9 @@ class PhaseView:
         self.amps.append(float(amplitude))
         self.amp = float(amplitude)
         self.full.append(np.asarray(crop, np.uint8))
+        if time.monotonic() - self.knot.asked < knot_panel.HIDDEN_S:
+            self.knot.feed(self.full[-1], now, None if self.c is self._dyed else self.c, key, self.amp)
+            self._dyed = self.c
         g = crop if crop.shape[0] == self.res else cv2.resize(crop, (self.res, self.res),
                                                                  interpolation=cv2.INTER_AREA)
         s = cv2.resize(g, (SMALL, SMALL), interpolation=cv2.INTER_AREA).astype(np.float32)
@@ -351,15 +364,6 @@ class PhaseView:
             z = _sample(c, np.clip(x * len(c) / n, 0, len(c) - 1.001), np.clip(y * len(c) / n, 0, len(c) - 1.001))
             return (np.angle(z) + np.pi) / (2 * np.pi), .55 * np.clip(np.abs(z) / full, 0, 1)
         return hue
-
-    def _weave(self, key, pic, hue, n):
-        try:
-            out = knotwork.weave_picture(pic, n=n, hue=hue)
-        except Exception as e:                  # a picture it can't weave must not end the panel
-            print(f"  [KNOTS] couldn't weave this picture: {type(e).__name__}: {e}")
-            return
-        if key == self.key:
-            self.woven = out
 
     def _work_out(self):
         n = len(self.frames)
@@ -539,18 +543,13 @@ class PhaseView:
                 f"  |  scrambled pictures give {self.knot_twin}" + ("\n" + cw if cw else ""))
 
     def render(self, size):
-        """The pattern woven into knots, coloured by its cycle, RGB uint8 size x size
-        (the cycle's colours alone until the first weave is done; dark with nothing to show)."""
+        """The pattern woven into a knot, coloured by its cycle, RGB uint8 size x size
+        (the cycle's colours alone until the knot is there; dark with nothing to show)."""
         now = time.monotonic()
         if now - self.made >= EVERY_S:
             self._work_out()
             self.made = time.monotonic()
-        if (self.key is not None and len(self.full) >= WINDOW // 2 and now - self._weave_at >= WEAVE_S
-                and (self._weaver is None or not self._weaver.is_alive())):
-            self._weave_at = now
-            self._weaver = threading.Thread(target=self._weave, daemon=True,
-                                            args=(self.key, self._moment(self.phi), self._hue(self.c), 2 * size))
-            self._weaver.start()
+        self.woven = self.knot.picture(size)
         img = (self.woven[0] if self.woven is not None else self.rgb if self.rgb is not None
                else np.zeros((self.res, self.res, 3), np.uint8))
         return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
@@ -580,7 +579,7 @@ class PhaseView:
         return _two_columns(left, right)
 
     def _knot_column(self):
-        made = [f"{self.woven[1]} crossed", f"{self.woven[2]} loops", ""] if self.woven is not None else []
+        made = [f"{self.woven[1]} crossed", f"{self.woven[2]} strands", ""] if self.woven is not None else []
         return made + self._point_column()
 
     def _point_column(self):

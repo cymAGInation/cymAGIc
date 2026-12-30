@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Knot</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05060c; overflow: hidden; }
+  #dish { position: absolute; inset: 0; margin: auto; width: 100vmin; height: 100vmin; }
+  #dish canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style>
+<div id="dish"></div>
+<script src="braid_view.js"></script>
+<script>
+  new BraidView({ box: document.getElementById("dish"), url: "braid", fit: 1, on: h => {
+    if (h.hz === undefined) return;
+    document.title = !h.playing ? "Knot   (quiet)" : h.crossings ? `Knot   ${h.hz} Hz   ${h.crossings} crossings` : `Knot   ${h.hz} Hz`;
+  } }).start();
+</script>
